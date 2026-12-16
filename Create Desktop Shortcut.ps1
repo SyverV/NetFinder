@@ -26,6 +26,16 @@ $shortcut.Save()
 # The same shortcut in the program folder (the program also keeps this one up to date).
 Copy-Item $shortcutPath (Join-Path $appFolder 'Net Finder.lnk') -Force
 
+# Windows caches icons by file name, so an older (or broken) icon.ico can keep
+# showing. Ask Windows to reload its icons so the shortcut shows the current one.
+try {
+    Add-Type -Namespace NetFinder -Name Shell -MemberDefinition @'
+[DllImport("shell32.dll")] public static extern void SHChangeNotify(int eventId, uint flags, System.IntPtr item1, System.IntPtr item2);
+'@
+    [NetFinder.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)  # SHCNE_ASSOCCHANGED
+} catch { }
+try { & "$env:windir\System32\ie4uinit.exe" -show } catch { }
+
 Write-Host "Shortcut created: $shortcutPath"
 Write-Host "It starts the program from: $appFolder"
 Read-Host 'Press Enter to close'
