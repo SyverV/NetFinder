@@ -58,6 +58,17 @@ git: fetch plus fast-forward, refused while it has uncommitted changes.
 To publish a new version: change the code, raise `__version__` in
 `net_finder/__init__.py`, commit and push to `main`.
 
+## Icon
+
+`icon.png` is the picture; `icon.ico` (used by the shortcuts and the window)
+is made from it. After changing `icon.png`, run:
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_icon.ps1
+```
+
+A PNG renamed to `.ico` does not work as a Windows icon.
+
 ## Tests
 
 ```
