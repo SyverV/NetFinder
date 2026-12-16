@@ -17,6 +17,7 @@ from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, 
 ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
 FIND_SECONDS = 60
+FIND_HINT = "Connect the device with a cable, choose the adapter and press Find device."
 
 
 def _ip_key(ip):
@@ -161,8 +162,7 @@ class App:
         self.find_btn = ttk.Button(run_row, text="Find device", style="Accent.TButton",
                                    command=self.toggle_find)
         self.find_btn.pack(side="left")
-        self.find_status = ttk.Label(run_row, text="Connect the device with a cable, choose the "
-                                     "adapter and press Find device.")
+        self.find_status = ttk.Label(run_row, text=FIND_HINT)
         self.find_status.pack(side="left", padx=10)
 
         self.found = Table(f, [("ip", "IP address", 130), ("mac", "MAC address", 140),
@@ -181,6 +181,7 @@ class App:
                    command=self.scan_selected_subnet).pack(side="left")
         ttk.Button(btns, text="Network settings",
                    command=self.open_network_settings).pack(side="left", padx=6)
+        ttk.Button(btns, text="Clear", command=self.clear_found).pack(side="right")
 
     def refresh_adapters(self):
         self.adapter_info.configure(text="Reading adapters...")
@@ -405,6 +406,22 @@ class App:
         ttk.Button(btns, text="Open in browser",
                    command=lambda: self.open_browser(self.results)).pack(side="left", padx=6)
         ttk.Button(btns, text="Save as CSV", command=self.export_csv).pack(side="left")
+        ttk.Button(btns, text="Clear", command=self.clear_results).pack(side="right")
+
+    def clear_found(self):
+        """Empty the Find device list. A running search keeps going and refills it."""
+        self.found.clear()
+        self.devices = {}
+        if not self.finding:
+            self.find_status.configure(text=FIND_HINT)
+
+    def clear_results(self):
+        """Empty the scanner list. A running scan keeps going and refills it."""
+        self.results.clear()
+        self.found_count = 0
+        if not self.scan:
+            self.progress.configure(value=0)
+            self.scan_status.configure(text="")
 
     def _default_range(self):
         for a in self.adapters:
