@@ -45,9 +45,13 @@ def _title_bar(root, dark):
             if ctypes.windll.dwmapi.DwmSetWindowAttribute(
                     hwnd, attr, ctypes.byref(value), ctypes.sizeof(value)) == 0:
                 break
-        # Nudge Windows to repaint the frame now.
-        root.withdraw()
-        root.deiconify()
+        # Make Windows redraw the frame now, without changing the window's size,
+        # position or maximised state (hiding and showing it again un-maximised it).
+        SWP_NOSIZE, SWP_NOMOVE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED = (
+            0x0001, 0x0002, 0x0004, 0x0010, 0x0020)
+        ctypes.windll.user32.SetWindowPos(
+            hwnd, None, 0, 0, 0, 0,
+            SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED)
     except (AttributeError, OSError):
         pass
 
