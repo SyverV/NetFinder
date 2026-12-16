@@ -10,12 +10,13 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import (REPO, __version__, listen, lldp, netinfo, scanner, settings, shortcut,
+from . import (REPO, __version__, listen, netinfo, pktcap, scanner, settings, shortcut,
                subnets, theme, updater, winapi, window_state)
 
 ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
-FIND_SECONDS = 60
+# Find device search length: label -> seconds (None = until Stop is pressed)
+FIND_LENGTHS = {"1 min": 60, "2 min": 120, "5 min": 300, "until stopped": None}
 FIND_HINT = "Connect the device with a cable, choose the adapter and press Find device."
 
 
@@ -195,7 +196,7 @@ class App:
     def _cleanup_leftovers(self):
         if self.admin:
             try:
-                lldp.cleanup_leftover()  # a capture left running by an interrupted search
+                pktcap.cleanup_leftover()  # a capture left running by an interrupted search
             except Exception:  # noqa: BLE001 - tried again at the next start
                 pass
         try:
@@ -239,9 +240,17 @@ class App:
         self.find_btn = ttk.Button(run_row, text="Find device", style="Accent.TButton",
                                    command=self.toggle_find)
         self.find_btn.pack(side="left")
+        ttk.Label(run_row, text="for").pack(side="left", padx=(6, 4))
+        saved = settings.get("find_length")
+        self.length_var = tk.StringVar(value=saved if saved in FIND_LENGTHS else "1 min")
+        length_box = ttk.Combobox(run_row, textvariable=self.length_var, state="readonly",
+                                  values=list(FIND_LENGTHS), width=12)
+        length_box.pack(side="left")
+        length_box.bind("<<ComboboxSelected>>",
+                        lambda e: settings.set("find_length", self.length_var.get()))
         self.subnet_btn = ttk.Button(run_row, text="Try common subnets",
                                      command=self.toggle_subnet_search)
-        self.subnet_btn.pack(side="left", padx=6)
+        self.subnet_btn.pack(side="left", padx=(14, 6))
         ttk.Label(run_row, text="Extra subnets").pack(side="left", padx=(10, 4))
         self.extra_var = tk.StringVar(value=settings.get("extra_subnets") or "")
         ttk.Entry(run_row, textvariable=self.extra_var, width=28).pack(side="left")
@@ -331,12 +340,14 @@ class App:
         self.found.clear()
         self.devices = {}
         nets = a.networks()
-        parts = {"threads": [], "stop": threading.Event(), "end": time.monotonic() + FIND_SECONDS,
+        seconds = FIND_LENGTHS.get(self.length_var.get(), 60)
+        parts = {"threads": [], "stop": threading.Event(), "started": time.monotonic(),
+                 "end": time.monotonic() + seconds if seconds else None,
                  "adapter": a, "own": set(own), "nets": nets,
                  "others": netinfo.other_adapter_networks(self.adapters, a)}
         if self.admin:
-            parts["threads"].append(lldp.LldpWatcher(
-                a.mac, on_neighbour=lambda info: self.events.put(("lldp", info)),
+            parts["threads"].append(pktcap.PktmonWatcher(
+                a.mac, on_found=lambda kind, info: self.events.put(("pkt", kind, info)),
                 on_note=lambda text: self.events.put(("find_note", text))))
         for ip in own:
             if self.admin:
@@ -375,13 +386,18 @@ class App:
     def _tick_find(self):
         if not self.finding:
             return
-        left = int(self.finding["end"] - time.monotonic())
-        if left <= 0:
-            self.stop_find()
-            return
         n = len(self.devices)
         note = self.finding.get("note", "")
-        self.find_status.configure(text=f"Looking... {left} s left. {n} device(s) found. "
+        if self.finding["end"] is None:
+            ran = int(time.monotonic() - self.finding["started"])
+            when = f"{ran // 60}:{ran % 60:02d} so far, press Stop to end"
+        else:
+            left = int(self.finding["end"] - time.monotonic())
+            if left <= 0:
+                self.stop_find()
+                return
+            when = f"{left} s left"
+        self.find_status.configure(text=f"Looking... {when}. {n} device(s) found. "
                                    "Power-cycling the device often makes it announce itself."
                                    + (f"  {note}" if note else ""))
         self.root.after(500, self._tick_find)
@@ -459,18 +475,41 @@ class App:
             if n else "Try common subnets done: nothing answered. Temporary addresses removed. "
                       "If you know the unit's subnet, add it under Extra subnets.")
 
+    def _handle_captured(self, kind, info):
+        if kind == "lldp":
+            label = info["description"] or info["name"]
+            if info["name"] and info["description"] and info["name"] not in info["description"]:
+                label = f'{info["name"]} ({info["description"]})'
+            if info["ips"]:
+                for ip in info["ips"]:
+                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True,
+                                 verified=True)
+            else:
+                self._record("(no IP in LLDP)", "LLDP", mac=info["src_mac"], name=label,
+                             count=True, key="lldp:" + info["src_mac"],
+                             note="Announces itself by LLDP, but without an IP address.")
+        elif kind == "arp":
+            how = {"announcement": "ARP announcement", "probe": "ARP probe (claims this IP)",
+                   "reply": "ARP", "request": "ARP"}[info["kind"]]
+            self._record(info["ip"], how, mac=info["src_mac"], count=True, verified=True)
+        elif kind == "igmp":
+            self._record(info["ip"], "IGMP", mac=info["src_mac"], count=True, verified=True)
+
     def _context(self):
         """own IPs and networks of the adapter being searched (Find device or subnets)."""
         return self.finding or self.subnet_job
 
-    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None):
+    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None,
+                verified=False):
+        """Add or update a row. verified: the packet capture confirmed it came in on the
+        chosen adapter, so it is shown even if its IP is in another adapter's subnet."""
         ctx = self._context()
         if not ctx:
             return
         if key is None:
             if not listen.is_interesting_source(ip, ctx["own"]):
                 return
-            if netinfo.from_other_network(ip, ctx["nets"], ctx.get("others", [])):
+            if not verified and netinfo.from_other_network(ip, ctx["nets"], ctx.get("others", [])):
                 return  # e.g. office Wi-Fi broadcasts: not a device on this cable
             key = ip
         d = self.devices.get(key)
@@ -507,6 +546,12 @@ class App:
         tip = netinfo.suggest_pc_address(ip)
         if addr.is_link_local:
             return "Automatic 169.254 address."
+        others = ctx.get("others", []) if ctx else []
+        if any(addr in net for net in others):
+            # Giving the cable the same subnet as e.g. the office Wi-Fi would clash.
+            return ("Same subnet as your other network (e.g. Wi-Fi). Turn that off, then "
+                    f"give the PC e.g. {tip}." if tip else
+                    "Same subnet as your other network (e.g. Wi-Fi): turn that off first.")
         if tip:
             return f"Other subnet. To reach it, give the PC e.g. {tip}."
         return "Other subnet."
@@ -671,7 +716,7 @@ class App:
             job.stop()
             job.join(30)
         if self.finding:
-            watchers = [t for t in self.finding["threads"] if isinstance(t, lldp.LldpWatcher)]
+            watchers = [t for t in self.finding["threads"] if isinstance(t, pktcap.PktmonWatcher)]
             self.stop_find()
             for w in watchers:  # let it stop pktmon and remove its filter
                 w.join(20)
@@ -727,18 +772,8 @@ class App:
         elif kind == "leftovers_removed":
             self.find_status.configure(text="Removed temporary addresses left by an interrupted "
                                        "search: " + ", ".join(ev[1]))
-        elif kind == "lldp":
-            info = ev[1]
-            label = info["description"] or info["name"]
-            if info["name"] and info["description"] and info["name"] not in info["description"]:
-                label = f'{info["name"]} ({info["description"]})'
-            if info["ips"]:
-                for ip in info["ips"]:
-                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True)
-            else:
-                self._record("(no IP in LLDP)", "LLDP", mac=info["src_mac"], name=label, count=True,
-                             key="lldp:" + info["src_mac"],
-                             note="Announces itself by LLDP, but without an IP address.")
+        elif kind == "pkt":  # from pktmon: confirmed to have come in on the chosen adapter
+            self._handle_captured(ev[1], ev[2])
         elif kind == "find_note":
             if self.finding:
                 self.finding["note"] = ev[1]

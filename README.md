@@ -22,15 +22,23 @@ that adapter, then use one of:
   away unless a program has joined their multicast group, so Find device joins
   the common discovery groups on the adapter while it searches. Tested: a unit
   at 192.168.0.50 was caught by its SLP announcements with the PC on 169.254.x.x.
-- **Find device also reads LLDP** (as administrator). Many devices that send no
-  IP traffic at all still announce themselves by LLDP every few seconds, often
-  with their IP and model. Tested: an L-Acoustics LA12X at 192.168.1.3 sends only
-  AVB/Milan and LLDP frames; Find device shows "192.168.1.3, LA12X" within about
-  10 s, no power-cycle. LLDP is read with Windows' own packet capture (`pktmon`),
-  which is one shared tool for the whole PC, so NetFinder only uses it when it is
-  completely idle (no capture, no filters) and otherwise says "LLDP skipped". It
-  stops its own capture afterwards (or at the next start, if NetFinder was closed
-  mid-search). pktmon reserves about 384 MB of memory while it captures.
+- **Find device also reads LLDP, ARP and IGMP** (as administrator), with
+  Windows' own packet capture (`pktmon`). These reveal a device's IP in any
+  subnet even when it sends no IP traffic a program can receive:
+  - LLDP, every few seconds, often with IP and model. Tested: an L-Acoustics
+    LA12X at 192.168.1.3 (only AVB/Milan + LLDP) shows as "192.168.1.3, LA12X"
+    within about 10 s, no power-cycle.
+  - ARP announcements/probes and IGMP, which many devices send while starting
+    up: power-cycle the unit during the search. (Tested: a unit at 192.168.0.50
+    sent IGMP at power-on.)
+  pktmon is one shared tool for the whole PC, so NetFinder only uses it when it
+  is completely idle (no capture, no filters) and otherwise says it skipped it.
+  It stops its own capture afterwards (or at the next start, if NetFinder was
+  closed mid-search). pktmon reserves about 384 MB of memory while it captures.
+  Only frames that came in on the chosen adapter are used, so these rows are
+  shown even when the IP is in another network's subnet.
+- **Search length**: Find device runs 1, 2 or 5 minutes or until you press Stop
+  (remembered). Use longer for units that take a while to boot.
 - **Try common subnets** (no power-cycle needed; needs administrator rights).
   For a running unit that never sends anything by itself. NetFinder gives the
   adapter temporary extra addresses in the usual factory-default subnets
