@@ -1,5 +1,7 @@
 __pycache__/
 *.pyc
 installed_commit.txt
+# made on each PC by the program (holds this PC's paths)
+Net Finder.lnk
 _update_new/
 _update_old/

@@ -10,9 +10,10 @@ import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import REPO, __version__, listen, netinfo, scanner, updater, winapi
+from . import REPO, __version__, listen, netinfo, scanner, shortcut, theme, updater, winapi
 
 ACCENT = "#0f766e"  # teal: this program's own colour
+ACCENT_LIGHT = "#2dd4bf"
 FIND_SECONDS = 60
 
 
@@ -100,11 +101,8 @@ class App:
         root.minsize(760, 460)
         self._icon = _make_icon(root)
 
-        style = ttk.Style(root)
-        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"))
-        style.configure("Title.TLabel", font=("Segoe UI", 11, "bold"), foreground=ACCENT)
-        style.configure("Hint.TLabel", foreground="#555555")
-        style.configure("Warn.TLabel", foreground="#b45309")
+        self.dark = theme.load_dark()
+        theme.apply(root, self.dark, ACCENT_LIGHT)
 
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=8, pady=(8, 0))
@@ -123,6 +121,13 @@ class App:
         self.refresh_adapters()
         if REPO:
             threading.Thread(target=self._check_update_quietly, daemon=True).start()
+        threading.Thread(target=shortcut.ensure_folder_shortcut, daemon=True).start()
+
+    def toggle_theme(self):
+        self.dark = not self.dark
+        theme.save_dark(self.dark)
+        theme.apply(self.root, self.dark, ACCENT_LIGHT)
+        self.theme_btn.configure(text="Light mode" if self.dark else "Dark mode")
 
     # ------------------------------------------------------------------ find tab
     def _build_find(self):
@@ -558,6 +563,9 @@ class App:
         self.update_info.pack(side="left", padx=10)
         self.update_btn = ttk.Button(bar, text="Check for updates", command=self.update_now)
         self.update_btn.pack(side="right")
+        self.theme_btn = ttk.Button(bar, text="Light mode" if self.dark else "Dark mode",
+                                    command=self.toggle_theme)
+        self.theme_btn.pack(side="right", padx=6)
 
     def _check_update_quietly(self):
         try:

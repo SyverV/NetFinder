@@ -14,8 +14,13 @@ Python 3 standard library only, Tkinter window, nothing to install.
 
 ## Start
 
-- Double-click **Start Net Finder.bat**, or
+- Double-click the **Net Finder** shortcut in this folder (the program makes
+  it on its first start on each PC and fixes it if the folder moves), or
+  **Start Net Finder.bat**;
 - run **Create Desktop Shortcut.bat** once for a desktop icon.
+
+Dark mode is the default; the **Light mode / Dark mode** button at the bottom
+switches, and the choice is remembered (`%LOCALAPPDATA%\NetFinder\settings.json`).
 
 Needs Python 3.11 or newer (python.org).
 

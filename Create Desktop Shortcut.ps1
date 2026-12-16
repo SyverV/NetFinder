@@ -23,6 +23,8 @@ $shortcut.Description = 'Net Finder: find device IPs and scan IP ranges'
 $icon = Join-Path $appFolder 'icon.ico'
 if (Test-Path $icon) { $shortcut.IconLocation = "$icon,0" }
 $shortcut.Save()
+# The same shortcut in the program folder (the program also keeps this one up to date).
+Copy-Item $shortcutPath (Join-Path $appFolder 'Net Finder.lnk') -Force
 
 Write-Host "Shortcut created: $shortcutPath"
 Write-Host "It starts the program from: $appFolder"
