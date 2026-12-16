@@ -504,8 +504,14 @@ class App:
             webbrowser.open(f"http://{ip}/")
 
     def open_network_settings(self):
-        import subprocess
-        subprocess.Popen(["control.exe", "ncpa.cpl"])
+        """Settings app > Network & internet > Ethernet (where the PC's IP is set)."""
+        for page in ("ms-settings:network-ethernet", "ms-settings:network"):
+            try:
+                os.startfile(page)
+                return
+            except OSError:
+                continue
+        messagebox.showwarning("Net Finder", "Could not open the Settings app.")
 
     def restart_admin(self):
         self.window.save()  # so the administrator copy opens in the same place
