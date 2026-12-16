@@ -225,10 +225,11 @@ def cleanup_leftovers():
     return [e["ip"] for e in left]
 
 
-def sweep(networks, sources, on_found, cancel, workers=192):
+def sweep(networks, sources, on_found, cancel, workers=192, on_progress=None):
     """ARP every host of each network, asking from sources[network] (or Windows' choice).
 
-    on_found(ip, mac, network) is called from worker threads.
+    on_found(ip, mac, network) and on_progress(done, total) are called from
+    worker threads.
     """
     jobs = []
     for net in networks:
@@ -237,13 +238,23 @@ def sweep(networks, sources, on_found, cancel, workers=192):
             if str(host) != src:
                 jobs.append((str(host), src, net))
 
+    lock = threading.Lock()
+    done = [0]
+
     def probe(job):
-        if cancel.is_set():
-            return
-        ip, src, net = job
-        mac = winapi.arp(ip, src)
-        if mac:
-            on_found(ip, mac, net)
+        try:
+            if cancel.is_set():
+                return
+            ip, src, net = job
+            mac = winapi.arp(ip, src)
+            if mac:
+                on_found(ip, mac, net)
+        finally:
+            with lock:
+                done[0] += 1
+                n = done[0]
+            if on_progress and (n % 16 == 0 or n == len(jobs)):
+                on_progress(n, len(jobs))
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         list(pool.map(probe, jobs))
@@ -255,8 +266,10 @@ class SubnetSearch(threading.Thread):
     on_status(text), on_found(ip, mac, network), on_done(error_text_or_None).
     """
 
-    def __init__(self, adapter, other_networks, extra, on_status, on_found, on_done):
+    def __init__(self, adapter, other_networks, extra, on_status, on_found, on_done,
+                 on_progress=None):
         super().__init__(daemon=True)
+        self.on_progress = on_progress  # (done, total) while asking; None = no measure
         self.adapter = adapter
         self.other_networks = other_networks
         self.extra = extra
@@ -284,7 +297,7 @@ class SubnetSearch(threading.Thread):
                               for n in networks)
             self.on_status(f"Asking every address in {names}...")
             time.sleep(1)  # let Windows finish setting up the new subnets
-            sweep(networks, added, self.on_found, self.cancel)
+            sweep(networks, added, self.on_found, self.cancel, on_progress=self.on_progress)
         except SubnetError as e:
             error = str(e)
         except Exception as e:  # noqa: BLE001 - shown to the user, addresses still removed

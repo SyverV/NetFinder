@@ -248,16 +248,26 @@ class App:
         length_box.pack(side="left")
         length_box.bind("<<ComboboxSelected>>",
                         lambda e: settings.set("find_length", self.length_var.get()))
+        also = settings.get("find_with_subnets")
+        self.also_var = tk.BooleanVar(value=True if also is None else bool(also))
+        ttk.Checkbutton(run_row, text="also try common subnets", variable=self.also_var,
+                        command=lambda: settings.set("find_with_subnets", self.also_var.get())
+                        ).pack(side="left", padx=(10, 0))
         self.subnet_btn = ttk.Button(run_row, text="Try common subnets",
                                      command=self.toggle_subnet_search)
         self.subnet_btn.pack(side="left", padx=(14, 6))
         ttk.Label(run_row, text="Extra subnets").pack(side="left", padx=(10, 4))
         self.extra_var = tk.StringVar(value=settings.get("extra_subnets") or "")
         ttk.Entry(run_row, textvariable=self.extra_var, width=28).pack(side="left")
-        ttk.Label(run_row, text="optional, e.g. 192.168.5.0/24",
+        ttk.Label(run_row, text="e.g. 192.168.5.0/24",
                   style="Hint.TLabel").pack(side="left", padx=6)
-        self.find_status = ttk.Label(f, text=FIND_HINT)
-        self.find_status.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 6))
+        status_row = ttk.Frame(f)
+        status_row.grid(row=4, column=0, columnspan=3, sticky="ew", pady=(6, 6))
+        status_row.columnconfigure(0, weight=1)
+        self.find_status = ttk.Label(status_row, text=FIND_HINT)
+        self.find_status.grid(row=0, column=0, sticky="w")
+        self.find_progress = ttk.Progressbar(status_row, length=220, maximum=100)
+        self.find_progress.grid(row=0, column=1, sticky="e", padx=(10, 0))
 
         self.found = Table(f, [("ip", "IP address", 130), ("mac", "MAC address", 140),
                                ("how", "Found by", 230), ("count", "Packets", 65),
@@ -320,10 +330,45 @@ class App:
     def toggle_find(self):
         if self.finding:
             self.stop_find()
+        elif self.subnet_job and self.subnet_job.get("then_find"):
+            # step 1 of Find device: stop the subnet search, skip the listening step
+            self.subnet_job["cancelled"] = True
+            self.subnet_job["thread"].stop()
+            self.find_btn.configure(state="disabled")
+            self.find_status.configure(text="Stopping, removing the temporary addresses...")
         else:
-            self.start_find()
+            self.start_find_device()
 
-    def start_find(self):
+    def start_find_device(self):
+        """Find device: with 'also try common subnets', first that, then listening."""
+        if not self.also_var.get():
+            self.start_find()
+            return
+        if not self.admin:
+            self.start_find(note="Common subnets skipped: needs administrator rights.")
+            return
+        a = self.current_adapter()
+        if not a or not a.up:
+            self.start_find()  # shows the usual message
+            return
+        try:
+            extra = subnets.parse_extra(self.extra_var.get())
+        except subnets.SubnetError as e:
+            messagebox.showwarning("NetFinder", str(e))
+            return
+        try:
+            others = [n for n, ad in netinfo.local_networks(self.adapters) if ad.index != a.index]
+            subnets.plan(a, others, extra)
+        except subnets.SubnetError as e:  # e.g. a real network: just listen
+            self.start_find(note=f"Common subnets skipped: {e}")
+            return
+        self.found.clear()
+        self.devices = {}
+        if self._start_subnet_job(a, extra, then_find=True):
+            self.find_btn.configure(text="Stop", state="normal")
+            self.subnet_btn.configure(state="disabled")
+
+    def start_find(self, clear=True, note=""):
         a = self.current_adapter()
         if not a:
             return
@@ -337,14 +382,15 @@ class App:
                                    "minute (Windows gives itself a 169.254.x.x address) and "
                                    "press Refresh.")
             return
-        self.found.clear()
-        self.devices = {}
+        if clear:
+            self.found.clear()
+            self.devices = {}
         nets = a.networks()
         seconds = FIND_LENGTHS.get(self.length_var.get(), 60)
         parts = {"threads": [], "stop": threading.Event(), "started": time.monotonic(),
                  "end": time.monotonic() + seconds if seconds else None,
                  "adapter": a, "own": set(own), "nets": nets,
-                 "others": netinfo.other_adapter_networks(self.adapters, a)}
+                 "others": netinfo.other_adapter_networks(self.adapters, a), "note": note}
         if self.admin:
             parts["threads"].append(pktcap.PktmonWatcher(
                 a.mac, on_found=lambda kind, info: self.events.put(("pkt", kind, info)),
@@ -389,6 +435,7 @@ class App:
         n = len(self.devices)
         note = self.finding.get("note", "")
         if self.finding["end"] is None:
+            self._progress(None)
             ran = int(time.monotonic() - self.finding["started"])
             when = f"{ran // 60}:{ran % 60:02d} so far, press Stop to end"
         else:
@@ -396,6 +443,8 @@ class App:
             if left <= 0:
                 self.stop_find()
                 return
+            total = self.finding["end"] - self.finding["started"]
+            self._progress(100 * (total - left) / total)
             when = f"{left} s left"
         self.find_status.configure(text=f"Looking... {when}. {n} device(s) found. "
                                    "Power-cycling the device often makes it announce itself."
@@ -412,6 +461,7 @@ class App:
                 if hasattr(t, name):
                     getattr(t, name)()
         self.find_btn.configure(text="Find device")
+        self._progress(0)
         n = len(self.devices)
         if n == 0:
             msg = ("Nothing found. Check the link light, wait for the device to finish "
@@ -447,24 +497,65 @@ class App:
         except subnets.SubnetError as e:
             messagebox.showwarning("NetFinder", str(e))
             return
+        if self._start_subnet_job(a, extra):
+            self.subnet_btn.configure(text="Stop")
+            self.find_btn.configure(state="disabled")
+
+    def _start_subnet_job(self, a, extra, then_find=False):
         settings.set("extra_subnets", self.extra_var.get().strip())
         others = [n for n, ad in netinfo.local_networks(self.adapters) if ad.index != a.index]
         job = subnets.SubnetSearch(
             a, others, extra,
             on_status=lambda text: self.events.put(("subnet_status", text)),
             on_found=lambda ip, mac, net: self.events.put(("subnet_hit", ip, mac, net)),
-            on_done=lambda error: self.events.put(("subnet_done", error)))
+            on_done=lambda error: self.events.put(("subnet_done", error)),
+            on_progress=lambda done, total: self.events.put(("subnet_progress", done, total)))
+        self._progress(None)  # moving until the asking starts
         self.subnet_job = {"thread": job, "own": {ip for ip, _, _ in a.ips},
-                           "nets": a.networks(), "found": 0}
-        self.subnet_btn.configure(text="Stop")
-        self.find_btn.configure(state="disabled")
-        self.find_status.configure(text="Starting...")
+                           "nets": a.networks(), "found": 0, "then_find": then_find,
+                           "others": netinfo.other_adapter_networks(self.adapters, a)}
+        self.find_status.configure(text="Step 1 of 2: trying common subnets..." if then_find
+                                   else "Starting...")
         job.start()
+        return True
+
+    def _progress(self, percent):
+        """Find device progress bar: a percentage, None = moving (no measure), 0 = idle."""
+        bar = self.find_progress
+        if percent is None:
+            if str(bar.cget("mode")) != "indeterminate":
+                bar.configure(mode="indeterminate")
+                bar.start(15)
+            return
+        if str(bar.cget("mode")) != "determinate":
+            bar.stop()
+            bar.configure(mode="determinate")
+        bar.configure(value=percent)
 
     def _subnet_finished(self, error):
         job, self.subnet_job = self.subnet_job, None
+        self._progress(0)
         self.subnet_btn.configure(text="Try common subnets", state="normal")
-        self.find_btn.configure(state="normal")
+        self.find_btn.configure(text="Find device", state="normal")
+        if job and job.get("then_find"):
+            if job.get("cancelled"):
+                self.refresh_adapters()
+                self.find_status.configure(text=f"Stopped. {len(self.devices)} device(s) found. "
+                                           "Temporary addresses removed.")
+                return
+            n = job["found"]
+            note = (f"Common subnets: {n} answered." if not error
+                    else f"Common subnets: {error}")
+            self.find_btn.configure(state="disabled")
+            self.find_status.configure(text="Step 2 of 2: starting to listen...")
+
+            def reread():  # the adapter's addresses changed during step 1
+                try:
+                    self.events.put(("adapters_then_find", netinfo.list_adapters(), note))
+                except Exception:  # noqa: BLE001 - listen with what we have
+                    self.events.put(("adapters_then_find", None, note))
+            threading.Thread(target=reread, daemon=True).start()
+            return
         self.refresh_adapters()  # the search changed the adapter's addresses for a while
         if error:
             self.find_status.configure(text=error)
@@ -761,14 +852,25 @@ class App:
                              mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""))
         elif kind == "subnet_status":
             if self.subnet_job:
-                self.find_status.configure(text=ev[1])
+                step = "Step 1 of 2: " if self.subnet_job.get("then_find") else ""
+                self.find_status.configure(text=step + ev[1])
         elif kind == "subnet_hit":
             if self.subnet_job:
                 self.subnet_job["found"] += 1
                 net = ev[3]
                 self._record(ev[1], f"ARP in {net.network_address}/{net.prefixlen}", mac=ev[2])
+        elif kind == "subnet_progress":
+            if self.subnet_job:
+                self._progress(100 * ev[1] / max(1, ev[2]))
+                if ev[1] >= ev[2]:
+                    self._progress(None)  # removing the temporary addresses
         elif kind == "subnet_done":
             self._subnet_finished(ev[1])
+        elif kind == "adapters_then_find":
+            if ev[1]:
+                self._set_adapters(ev[1])
+            self.find_btn.configure(state="normal")
+            self.start_find(clear=False, note=ev[2])
         elif kind == "leftovers_removed":
             self.find_status.configure(text="Removed temporary addresses left by an interrupted "
                                        "search: " + ", ".join(ev[1]))

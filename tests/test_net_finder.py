@@ -201,6 +201,19 @@ class SubnetPlanTests(unittest.TestCase):
         self.assertIsNone(plan[ipaddress.ip_network("192.168.0.0/24")])
         self.assertIsNotNone(plan[ipaddress.ip_network("10.0.0.0/24")])
 
+    def test_sweep_reports_progress_to_the_end(self):
+        import ipaddress
+        import threading
+        from unittest import mock
+        from net_finder import subnets
+        progress = []
+        with mock.patch.object(subnets.winapi, "arp", return_value=None):
+            subnets.sweep([ipaddress.ip_network("10.9.9.0/27")], {}, lambda *a: None,
+                          threading.Event(), workers=8,
+                          on_progress=lambda d, t: progress.append((d, t)))
+        self.assertEqual(progress[-1], (30, 30))   # 30 hosts in a /27
+        self.assertTrue(all(t == 30 for _, t in progress))
+
     def test_parse_extra(self):
         from net_finder import subnets
         self.assertEqual(subnets.parse_extra("192.168.5.0/24, 10.10.10.7"),

@@ -39,6 +39,12 @@ that adapter, then use one of:
   shown even when the IP is in another network's subnet.
 - **Search length**: Find device runs 1, 2 or 5 minutes or until you press Stop
   (remembered). Use longer for units that take a while to boot.
+- **"also try common subnets"** (ticked by default, remembered; administrator):
+  Find device then runs in two steps: first Try common subnets (about a minute),
+  then the listening above, all in one list, with a progress bar. For units that
+  are completely silent even while starting up (tested: a unit at 192.168.0.8
+  sent nothing for 2.5 minutes including a power-cycle; step 1 found it).
+  Skipped with a note when not administrator or on a network with DHCP.
 - **Try common subnets** (no power-cycle needed; needs administrator rights).
   For a running unit that never sends anything by itself. NetFinder gives the
   adapter temporary extra addresses in the usual factory-default subnets
