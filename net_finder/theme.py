@@ -18,6 +18,15 @@ SIZES = {"button_pad": (2, 2), "tab_pad": (4, 0), "tab_margins": (2, 2, 2, 0),
          "spin_arrow": 9, "spin_pad": (2, 0), "heading_pad": (3, 1)}
 
 
+# Colour of the lines between table columns.
+GRID = {True: "#4a4e56", False: "#d0d4da"}
+_dark_now = [True]
+
+
+def grid_colour():
+    return GRID[_dark_now[0]]
+
+
 def load_dark():
     return bool(settings.get("dark"))
 
@@ -44,6 +53,7 @@ def _title_bar(root, dark):
 
 
 def apply(root, dark, accent_light):
+    _dark_now[0] = bool(dark)
     style = ttk.Style(root)
     if not dark:
         style.theme_use("vista" if "vista" in style.theme_names() else "default")

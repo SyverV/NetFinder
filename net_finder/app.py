@@ -95,6 +95,33 @@ class Table(ttk.Frame):
         self.reverse = False
         self._resort_pending = False
         self._show_arrows()
+        # Lines between the columns. A Treeview cannot draw them, so thin frames
+        # are laid over it and moved when the window or a column is resized.
+        self._lines = []
+        self._lines_pending = False
+        self.tree.bind("<Configure>", lambda e: self.refresh_lines(), add="+")
+        self.tree.bind("<B1-Motion>", lambda e: self.refresh_lines(), add="+")
+        self.tree.bind("<ButtonRelease-1>", lambda e: self.refresh_lines(), add="+")
+
+    def refresh_lines(self):
+        if not self._lines_pending:
+            self._lines_pending = True
+            self.after_idle(self._draw_lines)
+
+    def _draw_lines(self):
+        self._lines_pending = False
+        if not self.winfo_exists():
+            return
+        colour = theme.grid_colour()
+        x, xs = 0, []
+        for col in self.columns[:-1]:
+            x += int(self.tree.column(col, "width"))
+            xs.append(x)
+        while len(self._lines) < len(xs):
+            self._lines.append(tk.Frame(self.tree, width=1, highlightthickness=0, bd=0))
+        for line, x in zip(self._lines, xs):
+            line.configure(bg=colour)
+            line.place(x=x - 1, y=0, width=1, relheight=1)
 
     def sort_by(self, col):
         """Heading clicked: sort by this column, or reverse it if it already is."""
@@ -211,6 +238,8 @@ class App:
         theme.save_dark(self.dark)
         theme.apply(self.root, self.dark, ACCENT_LIGHT)
         self.theme_btn.configure(text="Light mode" if self.dark else "Dark mode")
+        for table in (self.found, self.results):
+            table.refresh_lines()
 
     # ------------------------------------------------------------------ find tab
     def _build_find(self):
