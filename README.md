@@ -22,13 +22,23 @@ that adapter, then use one of:
   away unless a program has joined their multicast group, so Find device joins
   the common discovery groups on the adapter while it searches. Tested: a unit
   at 192.168.0.50 was caught by its SLP announcements with the PC on 169.254.x.x.
+- **Find device also reads LLDP** (as administrator). Many devices that send no
+  IP traffic at all still announce themselves by LLDP every few seconds, often
+  with their IP and model. Tested: an L-Acoustics LA12X at 192.168.1.3 sends only
+  AVB/Milan and LLDP frames; Find device shows "192.168.1.3, LA12X" within about
+  10 s, no power-cycle. LLDP is read with Windows' own packet capture (`pktmon`),
+  which is one shared tool for the whole PC, so NetFinder only uses it when it is
+  completely idle (no capture, no filters) and otherwise says "LLDP skipped". It
+  stops its own capture afterwards (or at the next start, if NetFinder was closed
+  mid-search). pktmon reserves about 384 MB of memory while it captures.
 - **Try common subnets** (no power-cycle needed; needs administrator rights).
   For a running unit that never sends anything by itself. NetFinder gives the
   adapter temporary extra addresses in the usual factory-default subnets
   (192.168.0/1/2/10/100.x, 10.0.0/1.x, 172.16.0.x, plus your own under
   **Extra subnets**, /24 or smaller), asks every address there (ARP), then
-  removes the temporary addresses and gives the adapter its automatic address
-  back. About 30-60 s. Safety:
+  removes the temporary addresses and switches the adapter back to automatic
+  addressing if it was on automatic (Windows switches it to manual when an
+  address is added). About 30-60 s. Safety:
   - refused on an adapter that got its address from a network (DHCP), i.e. a
     real network where extra addresses could clash with real devices;
   - subnets that exist on another adapter (e.g. the office Wi-Fi) are skipped;

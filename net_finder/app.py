@@ -10,8 +10,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, subnets,
-               theme, updater, winapi, window_state)
+from . import (REPO, __version__, listen, lldp, netinfo, scanner, settings, shortcut,
+               subnets, theme, updater, winapi, window_state)
 
 ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
@@ -193,6 +193,11 @@ class App:
         threading.Thread(target=self._cleanup_leftovers, daemon=True).start()
 
     def _cleanup_leftovers(self):
+        if self.admin:
+            try:
+                lldp.cleanup_leftover()  # a capture left running by an interrupted search
+            except Exception:  # noqa: BLE001 - tried again at the next start
+                pass
         try:
             removed = subnets.cleanup_leftovers()
         except Exception:  # noqa: BLE001 - tried again at the next start
@@ -329,6 +334,10 @@ class App:
         parts = {"threads": [], "stop": threading.Event(), "end": time.monotonic() + FIND_SECONDS,
                  "adapter": a, "own": set(own), "nets": nets,
                  "others": netinfo.other_adapter_networks(self.adapters, a)}
+        if self.admin:
+            parts["threads"].append(lldp.LldpWatcher(
+                a.mac, on_neighbour=lambda info: self.events.put(("lldp", info)),
+                on_note=lambda text: self.events.put(("find_note", text))))
         for ip in own:
             if self.admin:
                 s = listen.Sniffer(ip, lambda info: self.events.put(("packet", info)),
@@ -371,8 +380,10 @@ class App:
             self.stop_find()
             return
         n = len(self.devices)
+        note = self.finding.get("note", "")
         self.find_status.configure(text=f"Looking... {left} s left. {n} device(s) found. "
-                                   "Power-cycling the device often makes it announce itself.")
+                                   "Power-cycling the device often makes it announce itself."
+                                   + (f"  {note}" if note else ""))
         self.root.after(500, self._tick_find)
 
     def stop_find(self):
@@ -660,7 +671,10 @@ class App:
             job.stop()
             job.join(30)
         if self.finding:
+            watchers = [t for t in self.finding["threads"] if isinstance(t, lldp.LldpWatcher)]
             self.stop_find()
+            for w in watchers:  # let it stop pktmon and remove its filter
+                w.join(20)
         if self.scan:
             self.scan.cancel()
         self.root.destroy()
@@ -713,6 +727,21 @@ class App:
         elif kind == "leftovers_removed":
             self.find_status.configure(text="Removed temporary addresses left by an interrupted "
                                        "search: " + ", ".join(ev[1]))
+        elif kind == "lldp":
+            info = ev[1]
+            label = info["description"] or info["name"]
+            if info["name"] and info["description"] and info["name"] not in info["description"]:
+                label = f'{info["name"]} ({info["description"]})'
+            if info["ips"]:
+                for ip in info["ips"]:
+                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True)
+            else:
+                self._record("(no IP in LLDP)", "LLDP", mac=info["src_mac"], name=label, count=True,
+                             key="lldp:" + info["src_mac"],
+                             note="Announces itself by LLDP, but without an IP address.")
+        elif kind == "find_note":
+            if self.finding:
+                self.finding["note"] = ev[1]
         elif kind == "reply":
             self._record(ev[1], ev[2], name=ev[3])
         elif kind == "neighbour":

@@ -169,13 +169,17 @@ def _ipv4_addresses(index):
     return out.split()
 
 
-def restore_automatic_address(index, alias, wait=lambda s: time.sleep(s), on_status=None):
-    """Get the adapter's automatic 169.254 address back after temporary addresses.
+def dhcp_enabled(index):
+    out, _ = _powershell(f"(Get-NetIPInterface -InterfaceIndex {int(index)} -AddressFamily IPv4).Dhcp")
+    return out.strip() == "Enabled"
 
-    Windows drops an adapter's automatic address as soon as another address is
-    added and does not give it back by itself when that one is removed. Asks
-    Windows to renew the address, then (if needed) switches automatic addressing
-    off and on for this adapter. Returns the address, or None.
+
+def restore_automatic_address(index, alias, wait=lambda s: time.sleep(s), on_status=None):
+    """Switch automatic addressing back on and get the 169.254 address back.
+
+    Adding an address to an adapter on automatic addressing makes Windows switch
+    the adapter to manual (DHCP off) and drop its automatic address; removing the
+    address again does not undo either. Returns the automatic address, or None.
     """
     def automatic():
         return next((ip for ip in _ipv4_addresses(index) if ip.startswith("169.254.")), None)
@@ -183,16 +187,17 @@ def restore_automatic_address(index, alias, wait=lambda s: time.sleep(s), on_sta
     def poll(seconds):
         for _ in range(int(seconds * 2)):
             ip = automatic()
-            if ip:
+            if ip and dhcp_enabled(index):
                 return ip
             wait(0.5)
         return None
 
-    ip = poll(3)
+    if on_status:
+        on_status("Switching the adapter back to automatic addressing...")
+    _powershell(f"Set-NetIPInterface -InterfaceIndex {int(index)} -AddressFamily IPv4 -Dhcp Enabled")
+    ip = poll(20)
     if ip:
         return ip
-    if on_status:
-        on_status("Giving the adapter its automatic address back...")
     try:
         subprocess.run(["ipconfig", "/renew", alias], capture_output=True, timeout=45,
                        creationflags=_NO_WINDOW)
@@ -288,14 +293,13 @@ class SubnetSearch(threading.Thread):
             if added:
                 self.on_status("Removing the temporary addresses...")
                 remove_temporary(self.adapter.index, list(added.values()))
-                had_automatic = self.adapter.dhcp and any(
-                    ip.startswith("169.254.") for ip, _, _ in self.adapter.ips)
-                if had_automatic:
+                if self.adapter.dhcp:  # it was on automatic: put it back exactly so
                     back = restore_automatic_address(self.adapter.index, self.adapter.name,
                                                      on_status=self.on_status)
                     self.restored = back
                     if not back and not error:
-                        error = ("Done, but Windows has not given the adapter its automatic "
-                                 "address back yet. Unplug and replug the cable, then press Refresh.")
+                        error = ("Done, but Windows has not switched the adapter back to "
+                                 "automatic addressing yet. Unplug and replug the cable, then "
+                                 "press Refresh.")
             self.on_done(error)
 
