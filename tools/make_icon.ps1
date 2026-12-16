@@ -1,4 +1,5 @@
-# Builds icon.ico (16-256 px) from icon.png in the program folder.
+# Builds icon.ico (16-256 px) from icon.png in the program folder:
+# the picture's shape drawn in white on a rounded teal tile.
 # Run again after changing icon.png:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_icon.ps1
 # Sizes below 256 px are stored as classic bitmaps and 256 px as PNG: the
@@ -18,7 +19,32 @@ foreach ($s in $sizes) {
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
-    $g.DrawImage($src, 0, 0, $s, $s)
+
+    # Rounded teal tile (Net Finder's own colour)
+    $r = [Math]::Max(2.0, $s * 0.2)
+    $d = $r * 2
+    $e = $s - 0.5
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddArc(0, 0, $d, $d, 180, 90)
+    $path.AddArc($e - $d, 0, $d, $d, 270, 90)
+    $path.AddArc($e - $d, $e - $d, $d, $d, 0, 90)
+    $path.AddArc(0, $e - $d, $d, $d, 90, 90)
+    $path.CloseFigure()
+    $teal = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 15, 118, 110))
+    $g.FillPath($teal, $path)
+    $teal.Dispose(); $path.Dispose()
+
+    # The picture in white (keeps its transparency), with a margin
+    $m = [Math]::Round($s * $(if ($s -le 20) { 0.10 } else { 0.15 }))
+    $matrix = New-Object System.Drawing.Imaging.ColorMatrix
+    $matrix.Matrix00 = 0; $matrix.Matrix11 = 0; $matrix.Matrix22 = 0
+    $matrix.Matrix40 = 1; $matrix.Matrix41 = 1; $matrix.Matrix42 = 1
+    $attrs = New-Object System.Drawing.Imaging.ImageAttributes
+    $attrs.SetColorMatrix($matrix)
+    $dest = New-Object System.Drawing.Rectangle $m, $m, ($s - 2 * $m), ($s - 2 * $m)
+    $g.DrawImage($src, $dest, 0, 0, $src.Width, $src.Height,
+                 [System.Drawing.GraphicsUnit]::Pixel, $attrs)
+    $attrs.Dispose()
     $g.Dispose()
 
     if ($s -ge 256) {
