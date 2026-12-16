@@ -26,6 +26,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import settings, winapi
 
+# Factory-default subnets. Brand notes from the makers' manuals (checked Dec. 2026):
+#   192.168.0.x    Yamaha CL/QL consoles: 192.168.0.128 (CL/QL Editor install guides);
+#                  grandMA2 onPC/VPU manual example 192.168.0.10; many routers
+#   192.168.1.x    L-Acoustics amplified controllers: default L-NET subnet 192.168.1.0
+#                  (LA4X manual), LS10 switch 192.168.1.200; many routers
+#   192.168.100.x  MA Lighting network switch (MA help: factory defaults)
+#   the rest       common defaults of other makers
+# Not coverable here: grandMA3 uses DHCP, else automatic 169.254.x.x (Find device
+# covers that); Art-Net gear (e.g. Martin, MA nodes) defaults to 2.x.x.x/8 or
+# 10.x.x.x/8, far too large to ask address by address.
 DEFAULT_SUBNETS = [
     "192.168.0.0/24", "192.168.1.0/24", "192.168.2.0/24", "192.168.10.0/24",
     "192.168.100.0/24", "10.0.0.0/24", "10.0.1.0/24", "172.16.0.0/24",

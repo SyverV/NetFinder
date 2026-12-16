@@ -49,7 +49,9 @@ that adapter, then use one of:
   For a running unit that never sends anything by itself. NetFinder gives the
   adapter temporary extra addresses in the usual factory-default subnets
   (192.168.0/1/2/10/100.x, 10.0.0/1.x, 172.16.0.x, plus your own under
-  **Extra subnets**, /24 or smaller), asks every address there (ARP), then
+  **Extra subnets**, /24 or smaller; which brand defaults each covers is noted
+  in `subnets.py`: Yamaha CL/QL 192.168.0.128, L-Acoustics L-NET 192.168.1.x,
+  MA network switch 192.168.100.x), asks every address there (ARP), then
   removes the temporary addresses and switches the adapter back to automatic
   addressing if it was on automatic (Windows switches it to manual when an
   address is added). About 30-60 s. Safety:
