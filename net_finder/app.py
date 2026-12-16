@@ -1,9 +1,9 @@
 """Net Finder window: 'Find device' and 'IP scanner' tabs."""
-import bisect
 import csv
 import ipaddress
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -17,13 +17,6 @@ ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
 FIND_SECONDS = 60
 FIND_HINT = "Connect the device with a cable, choose the adapter and press Find device."
-
-
-def _ip_key(ip):
-    try:
-        return int(ipaddress.IPv4Address(ip))
-    except ValueError:
-        return 0
 
 
 def _make_icon(root):
@@ -49,15 +42,46 @@ def _make_icon(root):
     return img
 
 
+_NUMBER = re.compile(r"^<?\s*(\d+(?:\.\d+)?)")
+
+
+def sort_key(value):
+    """Sort key for a table cell: IP addresses and numbers by value, empty cells last.
+
+    Returns (group, number, text): group 0 = IPv4 address, 1 = starts with a
+    number ("12 ms", "<1 ms", "14", "11:42:10"), 2 = other text, 3 = empty.
+    """
+    text = str(value).strip()
+    if not text:
+        return (3, 0.0, "")
+    try:
+        return (0, float(int(ipaddress.IPv4Address(text))), "")
+    except ValueError:
+        pass
+    m = _NUMBER.match(text)
+    if m:
+        number = float(m[1])
+        if text.startswith("<"):
+            number -= 0.5  # "<1 ms" sorts before "1 ms"
+        return (1, number, text.lower())
+    return (2, 0.0, text.lower())
+
+
 class Table(ttk.Frame):
-    """A Treeview with a scrollbar, kept sorted by IP address."""
+    """A Treeview with a scrollbar. Click a column heading to sort by it, again to reverse.
+
+    Starts sorted by the first column (IP address). Rows added or changed later
+    are put in order shortly after (sorting is batched, so a busy search stays fast).
+    """
 
     def __init__(self, parent, columns):
         super().__init__(parent)
-        self.tree = ttk.Treeview(self, columns=[c for c, _, _ in columns], show="headings",
+        self.columns = [c for c, _, _ in columns]
+        self.titles = {c: t for c, t, _ in columns}
+        self.tree = ttk.Treeview(self, columns=self.columns, show="headings",
                                  selectmode="browse")
         for col, title, width in columns:
-            self.tree.heading(col, text=title)
+            self.tree.heading(col, text=title, command=lambda c=col: self.sort_by(c))
             self.tree.column(col, width=width, stretch=col == columns[-1][0])
         bar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=bar.set)
@@ -65,20 +89,61 @@ class Table(ttk.Frame):
         bar.grid(row=0, column=1, sticky="ns")
         self.rowconfigure(0, weight=1)
         self.columnconfigure(0, weight=1)
-        self.keys = []  # sorted (ip_key, iid)
+        self.sort_col = self.columns[0]
+        self.reverse = False
+        self._resort_pending = False
+        self._show_arrows()
+
+    def sort_by(self, col):
+        """Heading clicked: sort by this column, or reverse it if it already is."""
+        if col == self.sort_col:
+            self.reverse = not self.reverse
+        else:
+            self.sort_col, self.reverse = col, False
+        self._show_arrows()
+        self.resort()
+
+    def _show_arrows(self):
+        for col in self.columns:
+            arrow = (" \u25bc" if self.reverse else " \u25b2") if col == self.sort_col else ""
+            self.tree.heading(col, text=self.titles[col] + arrow)
+
+    def resort(self):
+        self._resort_pending = False
+        if not self.winfo_exists():
+            return
+        first = self.columns[0]
+
+        def cell(iid, col):
+            return sort_key(self.tree.set(iid, col))
+
+        rows = self.tree.get_children()
+        filled = [r for r in rows if cell(r, self.sort_col)[0] != 3]
+        empty = [r for r in rows if cell(r, self.sort_col)[0] == 3]
+        # Ties are broken by IP address; empty cells stay last in both directions.
+        ordered = sorted(filled, key=lambda r: (cell(r, self.sort_col), cell(r, first)),
+                         reverse=self.reverse)
+        ordered += sorted(empty, key=lambda r: cell(r, first))
+        for pos, iid in enumerate(ordered):
+            if self.tree.index(iid) != pos:
+                self.tree.move(iid, "", pos)
+
+    def _schedule_resort(self):
+        if not self._resort_pending:
+            self._resort_pending = True
+            self.after(150, self.resort)
 
     def clear(self):
         self.tree.delete(*self.tree.get_children())
-        self.keys = []
 
-    def put(self, iid, sort_ip, values):
+    def put(self, iid, sort_ip, values):  # noqa: ARG002 - sort_ip kept for callers
         if self.tree.exists(iid):
+            if tuple(str(v) for v in self.tree.item(iid, "values")) == tuple(str(v) for v in values):
+                return
             self.tree.item(iid, values=values)
-            return
-        key = (_ip_key(sort_ip), iid)
-        pos = bisect.bisect(self.keys, key)
-        self.keys.insert(pos, key)
-        self.tree.insert("", pos, iid=iid, values=values)
+        else:
+            self.tree.insert("", "end", iid=iid, values=values)
+        self._schedule_resort()
 
     def selected_ip(self):
         sel = self.tree.selection()
@@ -390,7 +455,7 @@ class App:
         self.scan_status.grid(row=0, column=1, padx=(8, 0))
 
         self.results = Table(f, [("ip", "IP address", 130), ("name", "Name", 220),
-                                 ("mac", "MAC address", 140), ("rtt", "Ping", 70),
+                                 ("mac", "MAC address", 140), ("rtt", "Ping", 130),
                                  ("ports", "Open ports", 200)])
         self.results.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
         f.rowconfigure(4, weight=1)
