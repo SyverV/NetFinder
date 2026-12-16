@@ -81,5 +81,14 @@ class NetInfoTests(unittest.TestCase):
         self.assertIsNone(netinfo.suggest_pc_address("169.254.3.4"))
 
 
+class ElevateTests(unittest.TestCase):
+    def test_should_elevate(self):
+        from net_finder.app import should_elevate
+        self.assertTrue(should_elevate(["x"], False, True))
+        self.assertFalse(should_elevate(["x"], True, True))           # already admin
+        self.assertFalse(should_elevate(["x"], False, False))         # turned off
+        self.assertFalse(should_elevate(["x", "--elevated"], False, True))  # no loop
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -91,16 +91,24 @@ def is_admin():
         return False
 
 
+ELEVATED_FLAG = "--elevated"
+
+
 def relaunch_as_admin():
     """Start this program again with administrator rights (Windows asks the user).
 
-    Returns True if the new copy was started.
+    Returns True if the new copy was started, False if the user said no.
+    Starts NetFinder.pyw by its full path, because an elevated program does not
+    always get the working folder it was asked for.
     """
     exe = sys.executable
     pyw = os.path.join(os.path.dirname(exe), "pythonw.exe")
     if os.path.exists(pyw):
         exe = pyw
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    launcher = os.path.join(root, "NetFinder.pyw")
     _shell32.ShellExecuteW.restype = ctypes.c_void_p
-    result = _shell32.ShellExecuteW(None, "runas", exe, "-m net_finder", root, 1)
+    _shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                                       wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
+    result = _shell32.ShellExecuteW(None, "runas", exe, f'"{launcher}" {ELEVATED_FLAG}', root, 1)
     return (result or 0) > 32

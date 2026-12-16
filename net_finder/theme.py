@@ -1,11 +1,8 @@
 """Dark (default) and light look, and the saved choice."""
 import ctypes
-import json
-import os
 from tkinter import ttk
 
-DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "NetFinder")
-SETTINGS = os.path.join(DATA_DIR, "settings.json")
+from . import settings
 
 DARK = {
     "bg": "#1e1f22", "panel": "#2b2d31", "field": "#26282c", "fg": "#e3e5e8",
@@ -16,25 +13,11 @@ DARK = {
 
 
 def load_dark():
-    try:
-        with open(SETTINGS, encoding="utf-8") as f:
-            return bool(json.load(f).get("dark", True))
-    except (OSError, ValueError, AttributeError):
-        return True
+    return bool(settings.get("dark"))
 
 
 def save_dark(dark):
-    try:
-        os.makedirs(DATA_DIR, exist_ok=True)
-        data = {}
-        if os.path.exists(SETTINGS):
-            with open(SETTINGS, encoding="utf-8") as f:
-                data = json.load(f)
-        data["dark"] = bool(dark)
-        with open(SETTINGS, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
-    except (OSError, ValueError):
-        pass
+    settings.set("dark", bool(dark))
 
 
 def _title_bar(root, dark):

@@ -29,6 +29,7 @@ DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", ROOT), "NetFinder")
 STAMP = os.path.join(ROOT, "installed_commit.txt")
 # Only these are replaced by an update; anything else in the folder is left alone.
 MANAGED = ("net_finder", "tests", "tools", "README.md", ".gitignore", "icon.ico", "icon.png",
+           "NetFinder.pyw",
            "Start Net Finder.bat", "Create Desktop Shortcut.bat",
            "Create Desktop Shortcut.ps1", "Run Tests.bat")
 

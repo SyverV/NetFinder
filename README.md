@@ -26,6 +26,11 @@ Needs Python 3.11 or newer (python.org).
 
 ## Administrator rights
 
+Net Finder asks for administrator rights by itself at every start (Windows
+shows its usual "make changes to this device?" prompt; answer Yes). Answer No
+and it simply runs without them. Untick **Start as administrator** at the
+bottom of the window to stop asking.
+
 Without them, Find device uses ping, the ARP table and mDNS/SSDP discovery,
 which finds devices in the PC's own subnet and those that answer discovery.
 **Restart as administrator** (button in the program) also lets it read every

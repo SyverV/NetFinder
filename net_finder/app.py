@@ -4,13 +4,15 @@ import csv
 import ipaddress
 import os
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
 import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
-from . import REPO, __version__, listen, netinfo, scanner, shortcut, theme, updater, winapi
+from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, theme,
+               updater, winapi)
 
 ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
@@ -566,6 +568,10 @@ class App:
         self.theme_btn = ttk.Button(bar, text="Light mode" if self.dark else "Dark mode",
                                     command=self.toggle_theme)
         self.theme_btn.pack(side="right", padx=6)
+        self.admin_var = tk.BooleanVar(value=bool(settings.get("always_admin")))
+        ttk.Checkbutton(bar, text="Start as administrator", variable=self.admin_var,
+                        command=lambda: settings.set("always_admin", self.admin_var.get())
+                        ).pack(side="right", padx=10)
 
     def _check_update_quietly(self):
         try:
@@ -617,7 +623,16 @@ class App:
             self.root.destroy()
 
 
+def should_elevate(argv, is_admin, always_admin):
+    """Restart with administrator rights at start-up? Never twice in a row."""
+    return always_admin and not is_admin and winapi.ELEVATED_FLAG not in argv
+
+
 def main():
+    if should_elevate(sys.argv, winapi.is_admin(), bool(settings.get("always_admin"))):
+        if winapi.relaunch_as_admin():
+            return  # the administrator copy takes over
+        # The user said no to Windows' question: carry on without admin rights.
     try:
         import ctypes
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
