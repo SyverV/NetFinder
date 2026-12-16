@@ -8,7 +8,6 @@ import sys
 import threading
 import time
 import tkinter as tk
-import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, theme,
@@ -170,17 +169,14 @@ class App:
                                ("seen", "Last seen", 75), ("note", "Note", 300)])
         self.found.grid(row=4, column=0, columnspan=3, sticky="nsew")
         f.rowconfigure(4, weight=1)
-        self.found.tree.bind("<Double-1>", lambda e: self.open_browser(self.found))
 
         btns = ttk.Frame(f)
         btns.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Button(btns, text="Copy IP", command=lambda: self.copy_ip(self.found)).pack(side="left")
-        ttk.Button(btns, text="Open in browser",
-                   command=lambda: self.open_browser(self.found)).pack(side="left", padx=6)
         ttk.Button(btns, text="Scan this subnet",
-                   command=self.scan_selected_subnet).pack(side="left")
+                   command=self.scan_selected_subnet).pack(side="left", padx=6)
         ttk.Button(btns, text="Network settings",
-                   command=self.open_network_settings).pack(side="left", padx=6)
+                   command=self.open_network_settings).pack(side="left")
         ttk.Button(btns, text="Clear", command=self.clear_found).pack(side="right")
 
     def refresh_adapters(self):
@@ -311,7 +307,7 @@ class App:
                    "booting, then try again." + ("" if self.admin else
                    " Restarting as administrator finds more devices."))
         else:
-            msg = f"Done: {n} device(s) found. Double-click one to open its web page."
+            msg = f"Done: {n} device(s) found."
         self.find_status.configure(text=msg)
 
     def _record(self, ip, how, mac="", name="", count=False, key=None, note=None):
@@ -398,14 +394,11 @@ class App:
                                  ("ports", "Open ports", 200)])
         self.results.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
         f.rowconfigure(4, weight=1)
-        self.results.tree.bind("<Double-1>", lambda e: self.open_browser(self.results))
 
         btns = ttk.Frame(f)
         btns.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Button(btns, text="Copy IP", command=lambda: self.copy_ip(self.results)).pack(side="left")
-        ttk.Button(btns, text="Open in browser",
-                   command=lambda: self.open_browser(self.results)).pack(side="left", padx=6)
-        ttk.Button(btns, text="Save as CSV", command=self.export_csv).pack(side="left")
+        ttk.Button(btns, text="Save as CSV", command=self.export_csv).pack(side="left", padx=6)
         ttk.Button(btns, text="Clear", command=self.clear_results).pack(side="right")
 
     def clear_found(self):
@@ -498,10 +491,6 @@ class App:
             self.root.clipboard_clear()
             self.root.clipboard_append(ip)
 
-    def open_browser(self, table):
-        ip = table.selected_ip()
-        if ip:
-            webbrowser.open(f"http://{ip}/")
 
     def open_network_settings(self):
         """Settings app > Network & internet > Ethernet (where the PC's IP is set)."""

@@ -100,6 +100,23 @@ class WindowGeometryTests(unittest.TestCase):
         self.assertIsNone(valid_geometry(None, self.SCREEN))
 
 
+class NoBrowserTests(unittest.TestCase):
+    """Owner's rule: it must be impossible to open a device's IP by accident."""
+
+    def test_program_never_opens_a_browser(self):
+        import os
+        pkg = os.path.join(os.path.dirname(os.path.dirname(__file__)), "net_finder")
+        for name in os.listdir(pkg):
+            if name.endswith(".py"):
+                with open(os.path.join(pkg, name), encoding="utf-8") as f:
+                    text = f.read()
+                self.assertNotIn("webbrowser", text, name)
+                self.assertNotIn("<Double-1>", text, name)
+                for line in text.splitlines():
+                    if "startfile(" in line:
+                        self.assertIn("startfile(page)", line, name)  # fixed ms-settings pages only
+
+
 class ElevateTests(unittest.TestCase):
     def test_should_elevate(self):
         from net_finder.app import should_elevate
