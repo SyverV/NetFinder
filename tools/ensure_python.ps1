@@ -1,8 +1,8 @@
-# Finds a Python (3.11 or newer, with Tkinter) for Net Finder. If there is none,
+# Finds a Python (3.11 or newer, with Tkinter) for NetFinder. If there is none,
 # offers to install Python 3.14 with winget (for this user only, no admin prompt).
 # Prints the full path of pythonw.exe as the only output (and writes it to
 # -OutFile when given, for .bat files); exit code 1 if there is none.
-# Used by "Start Net Finder.bat" and "Create Desktop Shortcut.ps1".
+# Used by "Start NetFinder.bat" and "Create Desktop Shortcut.ps1".
 param([string]$OutFile)
 
 $ErrorActionPreference = 'SilentlyContinue'
@@ -51,10 +51,10 @@ $found = Find-Python
 if ($found) { Write-Result $found; exit 0 }
 
 Write-Host ''
-Write-Host 'Net Finder needs Python 3.11 or newer, and it was not found on this PC.'
+Write-Host 'NetFinder needs Python 3.11 or newer, and it was not found on this PC.'
 $winget = Get-Command winget -ErrorAction SilentlyContinue
 if (-not $winget) {
-    Write-Host 'Install Python from https://www.python.org/downloads/ and start Net Finder again.'
+    Write-Host 'Install Python from https://www.python.org/downloads/ and start NetFinder again.'
     exit 1
 }
 Write-Host 'It can be installed now with Windows Package Manager (winget):'
@@ -62,7 +62,7 @@ Write-Host '  Python 3.14 from python.org, for this Windows user only (no admin 
 Write-Host '  This accepts Python''s license (PSF License).'
 $answer = Read-Host 'Install Python now? (Y/N)'
 if ($answer -notmatch '^(y|yes|j|ja)$') {
-    Write-Host 'Not installed. Install Python from https://www.python.org/downloads/ and start Net Finder again.'
+    Write-Host 'Not installed. Install Python from https://www.python.org/downloads/ and start NetFinder again.'
     exit 1
 }
 

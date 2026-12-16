@@ -20,7 +20,7 @@ foreach ($s in $sizes) {
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    # Rounded teal tile (Net Finder's own colour)
+    # Rounded teal tile (NetFinder's own colour)
     $r = [Math]::Max(2.0, $s * 0.2)
     $d = $r * 2
     $e = $s - 0.5

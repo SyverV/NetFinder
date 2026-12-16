@@ -200,3 +200,77 @@ def is_interesting_source(ip, own_ips):
     except ValueError:
         return False
     return not (a.is_unspecified or a.is_multicast or a.is_loopback or ip == "255.255.255.255")
+
+
+# Multicast groups devices announce themselves on, often only while starting up.
+# Windows drops traffic for a group that no program on the PC has joined
+# ("Not locally destined"), even for an administrator's packet listener, so Net
+# Finder joins these on the chosen adapter while it searches.
+DISCOVERY_GROUPS = [
+    ("239.255.255.253", 427, "SLP"),
+    ("239.255.255.250", 1900, "SSDP"),
+    ("239.255.255.250", 3702, "WS-Discovery"),
+    ("224.0.0.251", 5353, "mDNS"),
+    ("224.0.0.252", 5355, "LLMNR"),
+    ("224.0.1.129", 319, "PTP"),
+    ("224.0.1.129", 320, "PTP"),
+    ("224.0.0.233", 8708, "Dante"),
+]
+
+
+class GroupListener(threading.Thread):
+    """Joins DISCOVERY_GROUPS on the adapter with local_ip; calls on_announce(ip, how).
+
+    Each group gets a socket on its own port where Windows allows that (shared
+    with other programs). Where the port is taken, the socket still joins the
+    group, so Windows accepts the traffic and the packet listener can see it.
+    """
+
+    def __init__(self, local_ip, on_announce, groups=None):
+        super().__init__(daemon=True)
+        self.local_ip = local_ip
+        self.on_announce = on_announce
+        self.groups = groups or DISCOVERY_GROUPS
+        self.stop_event = threading.Event()
+        self.joined = []  # names of the groups joined, for tests and the log
+
+    def stop(self):
+        self.stop_event.set()
+
+    def _open(self, group, port):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("", port))
+        except OSError:
+            s.bind(("", 0))  # port in use: still join, so Windows keeps the traffic
+        mreq = socket.inet_aton(group) + socket.inet_aton(self.local_ip)
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        s.setblocking(False)
+        return s
+
+    def run(self):
+        import select
+        socks = {}
+        for group, port, name in self.groups:
+            try:
+                socks[self._open(group, port)] = name
+                self.joined.append(f"{name} {group}:{port}")
+            except OSError:
+                continue
+        try:
+            while not self.stop_event.is_set() and socks:
+                ready, _, _ = select.select(list(socks), [], [], 0.5)
+                for s in ready:
+                    try:
+                        _data, (ip, _port) = s.recvfrom(9000)
+                    except OSError:
+                        continue
+                    if ip != self.local_ip:
+                        self.on_announce(ip, f"{socks[s]} announcement")
+        finally:
+            for s in socks:
+                try:
+                    s.close()
+                except OSError:
+                    pass

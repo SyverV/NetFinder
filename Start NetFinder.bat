@@ -1,5 +1,5 @@
 @echo off
-rem Starts Net Finder without a console window.
+rem Starts NetFinder without a console window.
 rem If Python is missing, offers to install it first (tools\ensure_python.ps1).
 cd /d "%~dp0"
 set "PYFILE=%TEMP%\netfinder_python.txt"

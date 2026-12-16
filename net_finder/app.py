@@ -1,4 +1,4 @@
-"""Net Finder window: 'Find device' and 'IP scanner' tabs."""
+"""NetFinder window: 'Find device' and 'IP scanner' tabs."""
 import csv
 import ipaddress
 import os
@@ -10,8 +10,8 @@ import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, theme,
-               updater, winapi, window_state)
+from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, subnets,
+               theme, updater, winapi, window_state)
 
 ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
@@ -161,7 +161,7 @@ class App:
         self.events = queue.Queue()
         self.adapters = []
         self.admin = winapi.is_admin()
-        root.title("Net Finder" + ("  (administrator)" if self.admin else ""))
+        root.title("NetFinder" + ("  (administrator)" if self.admin else ""))
         root.minsize(760, 460)
         self.window = window_state.WindowState(root)
         self.window.restore()
@@ -182,6 +182,7 @@ class App:
         self._build_footer()
 
         self.finding = None   # dict of running finder parts
+        self.subnet_job = None  # running Try common subnets
         self.scan = None
         self.devices = {}
         self.root.after(150, self._pump)
@@ -189,6 +190,15 @@ class App:
         if REPO:
             threading.Thread(target=self._check_update_quietly, daemon=True).start()
         threading.Thread(target=shortcut.ensure_folder_shortcut, daemon=True).start()
+        threading.Thread(target=self._cleanup_leftovers, daemon=True).start()
+
+    def _cleanup_leftovers(self):
+        try:
+            removed = subnets.cleanup_leftovers()
+        except Exception:  # noqa: BLE001 - tried again at the next start
+            return
+        if removed:
+            self.events.put(("leftovers_removed", removed))
 
     def toggle_theme(self):
         self.dark = not self.dark
@@ -220,21 +230,29 @@ class App:
                        command=self.restart_admin).pack(side="left", padx=8)
 
         run_row = ttk.Frame(f)
-        run_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=8)
+        run_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         self.find_btn = ttk.Button(run_row, text="Find device", style="Accent.TButton",
                                    command=self.toggle_find)
         self.find_btn.pack(side="left")
-        self.find_status = ttk.Label(run_row, text=FIND_HINT)
-        self.find_status.pack(side="left", padx=10)
+        self.subnet_btn = ttk.Button(run_row, text="Try common subnets",
+                                     command=self.toggle_subnet_search)
+        self.subnet_btn.pack(side="left", padx=6)
+        ttk.Label(run_row, text="Extra subnets").pack(side="left", padx=(10, 4))
+        self.extra_var = tk.StringVar(value=settings.get("extra_subnets") or "")
+        ttk.Entry(run_row, textvariable=self.extra_var, width=28).pack(side="left")
+        ttk.Label(run_row, text="optional, e.g. 192.168.5.0/24",
+                  style="Hint.TLabel").pack(side="left", padx=6)
+        self.find_status = ttk.Label(f, text=FIND_HINT)
+        self.find_status.grid(row=4, column=0, columnspan=3, sticky="w", pady=(6, 6))
 
         self.found = Table(f, [("ip", "IP address", 130), ("mac", "MAC address", 140),
                                ("how", "Found by", 230), ("count", "Packets", 65),
                                ("seen", "Last seen", 75), ("note", "Note", 300)])
-        self.found.grid(row=4, column=0, columnspan=3, sticky="nsew")
-        f.rowconfigure(4, weight=1)
+        self.found.grid(row=5, column=0, columnspan=3, sticky="nsew")
+        f.rowconfigure(5, weight=1)
 
         btns = ttk.Frame(f)
-        btns.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        btns.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(6, 0))
         ttk.Button(btns, text="Copy IP", command=lambda: self.copy_ip(self.found)).pack(side="left")
         ttk.Button(btns, text="Scan this subnet",
                    command=self.scan_selected_subnet).pack(side="left", padx=6)
@@ -296,12 +314,12 @@ class App:
         if not a:
             return
         if not a.up:
-            messagebox.showwarning("Net Finder", f"'{a.name}' has no link.\n\nCheck the cable and "
+            messagebox.showwarning("NetFinder", f"'{a.name}' has no link.\n\nCheck the cable and "
                                    "that the device is switched on, then press Refresh.")
             return
         own = [ip for ip, _, _ in a.ips]
         if not own:
-            messagebox.showwarning("Net Finder", f"'{a.name}' has no IPv4 address yet. Wait a "
+            messagebox.showwarning("NetFinder", f"'{a.name}' has no IPv4 address yet. Wait a "
                                    "minute (Windows gives itself a 169.254.x.x address) and "
                                    "press Refresh.")
             return
@@ -309,7 +327,8 @@ class App:
         self.devices = {}
         nets = a.networks()
         parts = {"threads": [], "stop": threading.Event(), "end": time.monotonic() + FIND_SECONDS,
-                 "adapter": a, "own": set(own), "nets": nets}
+                 "adapter": a, "own": set(own), "nets": nets,
+                 "others": netinfo.other_adapter_networks(self.adapters, a)}
         for ip in own:
             if self.admin:
                 s = listen.Sniffer(ip, lambda info: self.events.put(("packet", info)),
@@ -317,6 +336,8 @@ class App:
                 parts["threads"].append(s)
             p = listen.Prober(ip, lambda src, how, name: self.events.put(("reply", src, how, name)))
             parts["threads"].append(p)
+            g = listen.GroupListener(ip, lambda src, how: self.events.put(("reply", src, how, "")))
+            parts["threads"].append(g)
         for n in nets:
             if n.network.prefixlen >= 22 and not n.ip.is_link_local:
                 hosts = [str(h) for h in n.network.hosts() if str(h) not in own]
@@ -373,12 +394,73 @@ class App:
             msg = f"Done: {n} device(s) found."
         self.find_status.configure(text=msg)
 
+    def toggle_subnet_search(self):
+        if self.subnet_job:
+            self.subnet_job["thread"].stop()
+            self.subnet_btn.configure(state="disabled")
+            self.find_status.configure(text="Stopping, removing the temporary addresses...")
+            return
+        if self.finding:
+            messagebox.showinfo("NetFinder", "Stop Find device first.")
+            return
+        a = self.current_adapter()
+        if not a:
+            return
+        if not self.admin:
+            if messagebox.askyesno("NetFinder", "Try common subnets needs administrator rights "
+                                   "(it adds temporary addresses to the adapter).\n\n"
+                                   "Restart NetFinder as administrator now?"):
+                self.restart_admin()
+            return
+        if not a.up:
+            messagebox.showwarning("NetFinder", f"'{a.name}' has no link. Check the cable.")
+            return
+        try:
+            extra = subnets.parse_extra(self.extra_var.get())
+        except subnets.SubnetError as e:
+            messagebox.showwarning("NetFinder", str(e))
+            return
+        settings.set("extra_subnets", self.extra_var.get().strip())
+        others = [n for n, ad in netinfo.local_networks(self.adapters) if ad.index != a.index]
+        job = subnets.SubnetSearch(
+            a, others, extra,
+            on_status=lambda text: self.events.put(("subnet_status", text)),
+            on_found=lambda ip, mac, net: self.events.put(("subnet_hit", ip, mac, net)),
+            on_done=lambda error: self.events.put(("subnet_done", error)))
+        self.subnet_job = {"thread": job, "own": {ip for ip, _, _ in a.ips},
+                           "nets": a.networks(), "found": 0}
+        self.subnet_btn.configure(text="Stop")
+        self.find_btn.configure(state="disabled")
+        self.find_status.configure(text="Starting...")
+        job.start()
+
+    def _subnet_finished(self, error):
+        job, self.subnet_job = self.subnet_job, None
+        self.subnet_btn.configure(text="Try common subnets", state="normal")
+        self.find_btn.configure(state="normal")
+        self.refresh_adapters()  # the search changed the adapter's addresses for a while
+        if error:
+            self.find_status.configure(text=error)
+            return
+        n = job["found"] if job else 0
+        self.find_status.configure(
+            text=f"Try common subnets done: {n} device(s) answered. Temporary addresses removed."
+            if n else "Try common subnets done: nothing answered. Temporary addresses removed. "
+                      "If you know the unit's subnet, add it under Extra subnets.")
+
+    def _context(self):
+        """own IPs and networks of the adapter being searched (Find device or subnets)."""
+        return self.finding or self.subnet_job
+
     def _record(self, ip, how, mac="", name="", count=False, key=None, note=None):
-        if not self.finding:
+        ctx = self._context()
+        if not ctx:
             return
         if key is None:
-            if not listen.is_interesting_source(ip, self.finding["own"]):
+            if not listen.is_interesting_source(ip, ctx["own"]):
                 return
+            if netinfo.from_other_network(ip, ctx["nets"], ctx.get("others", [])):
+                return  # e.g. office Wi-Fi broadcasts: not a device on this cable
             key = ip
         d = self.devices.get(key)
         if d is None:
@@ -403,7 +485,8 @@ class App:
                                  d["seen"], d_note))
 
     def _note(self, ip):
-        nets = self.finding["nets"] if self.finding else []
+        ctx = self._context()
+        nets = ctx["nets"] if ctx else []
         try:
             addr = ipaddress.IPv4Address(ip)
         except ValueError:
@@ -493,7 +576,7 @@ class App:
     def scan_selected_subnet(self):
         ip = self.found.selected_ip()
         if not ip:
-            messagebox.showinfo("Net Finder", "Select a device in the list first.")
+            messagebox.showinfo("NetFinder", "Select a device in the list first.")
             return
         self.range_var.set(str(ipaddress.IPv4Network(f"{ip}/24", strict=False)))
         self.scan_tab.master.select(self.scan_tab)
@@ -509,13 +592,13 @@ class App:
             ports = scanner.parse_ports(self.ports_var.get())
             timeout = max(50, min(10000, int(self.timeout_var.get())))
         except scanner.RangeError as e:
-            messagebox.showwarning("Net Finder", str(e))
+            messagebox.showwarning("NetFinder", str(e))
             return
         except ValueError:
-            messagebox.showwarning("Net Finder", "Timeout must be a number of milliseconds.")
+            messagebox.showwarning("NetFinder", "Timeout must be a number of milliseconds.")
             return
         if len(addresses) > 4096 and not messagebox.askyesno(
-                "Net Finder", f"Scan {len(addresses)} addresses? This can take a few minutes."):
+                "NetFinder", f"Scan {len(addresses)} addresses? This can take a few minutes."):
             return
         self.results.clear()
         self.found_count = 0
@@ -535,7 +618,7 @@ class App:
     def export_csv(self):
         rows = [self.results.tree.item(i, "values") for i in self.results.tree.get_children()]
         if not rows:
-            messagebox.showinfo("Net Finder", "There are no results to save.")
+            messagebox.showinfo("NetFinder", "There are no results to save.")
             return
         path = filedialog.asksaveasfilename(defaultextension=".csv",
                                             filetypes=[("CSV", "*.csv")],
@@ -563,7 +646,7 @@ class App:
                 return
             except OSError:
                 continue
-        messagebox.showwarning("Net Finder", "Could not open the Settings app.")
+        messagebox.showwarning("NetFinder", "Could not open the Settings app.")
 
     def restart_admin(self):
         self.window.save()  # so the administrator copy opens in the same place
@@ -572,6 +655,10 @@ class App:
 
     def close(self):
         self.window.save()
+        if self.subnet_job:  # never leave temporary addresses behind
+            job = self.subnet_job["thread"]
+            job.stop()
+            job.join(30)
         if self.finding:
             self.stop_find()
         if self.scan:
@@ -605,6 +692,19 @@ class App:
             else:
                 self._record(info["src"], f"traffic ({info['hint']})", count=True,
                              mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""))
+        elif kind == "subnet_status":
+            if self.subnet_job:
+                self.find_status.configure(text=ev[1])
+        elif kind == "subnet_hit":
+            if self.subnet_job:
+                self.subnet_job["found"] += 1
+                net = ev[3]
+                self._record(ev[1], f"ARP in {net.network_address}/{net.prefixlen}", mac=ev[2])
+        elif kind == "subnet_done":
+            self._subnet_finished(ev[1])
+        elif kind == "leftovers_removed":
+            self.find_status.configure(text="Removed temporary addresses left by an interrupted "
+                                       "search: " + ", ".join(ev[1]))
         elif kind == "reply":
             self._record(ev[1], ev[2], name=ev[3])
         elif kind == "neighbour":
@@ -643,7 +743,7 @@ class App:
     def _build_footer(self):
         bar = ttk.Frame(self.root, padding=(10, 6))
         bar.pack(fill="x")
-        ttk.Label(bar, text=f"Net Finder {__version__}", style="Hint.TLabel").pack(side="left")
+        ttk.Label(bar, text=f"NetFinder {__version__}", style="Hint.TLabel").pack(side="left")
         self.update_info = ttk.Label(bar, text="", style="Hint.TLabel")
         self.update_info.pack(side="left", padx=10)
         self.update_btn = ttk.Button(bar, text="Check for updates", command=self.update_now)
@@ -665,8 +765,8 @@ class App:
             self.events.put(("update_available", message))
 
     def update_now(self):
-        if self.scan or self.finding:
-            messagebox.showinfo("Net Finder", "Stop the running search or scan first.")
+        if self.scan or self.finding or self.subnet_job:
+            messagebox.showinfo("NetFinder", "Stop the running search or scan first.")
             return
         self.update_btn.configure(state="disabled", text="Checking...")
 
@@ -686,11 +786,11 @@ class App:
         if status == "latest":
             self.update_info.configure(text="You have the newest version.")
         elif status == "error":
-            messagebox.showwarning("Net Finder", f"Update failed:\n{detail}")
+            messagebox.showwarning("NetFinder", f"Update failed:\n{detail}")
         elif status == "ask":
             sha, message = detail
-            if not messagebox.askyesno("Net Finder", f"A new version is available:\n\n{message}"
-                                       "\n\nInstall it now? Net Finder restarts afterwards."):
+            if not messagebox.askyesno("NetFinder", f"A new version is available:\n\n{message}"
+                                       "\n\nInstall it now? NetFinder restarts afterwards."):
                 return
             self.update_btn.configure(state="disabled", text="Updating...")
 

@@ -1,4 +1,4 @@
-"""Keep a 'Net Finder' shortcut (with the program icon) in the program folder.
+"""Keep a 'NetFinder' shortcut (with the program icon) in the program folder.
 
 A shortcut holds absolute paths, so it cannot come from GitHub. The program
 makes it on start-up when it is missing or points somewhere else (e.g. after
@@ -9,7 +9,8 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LINK = os.path.join(ROOT, "Net Finder.lnk")
+LINK = os.path.join(ROOT, "NetFinder.lnk")
+OLD_LINKS = [os.path.join(ROOT, "Net Finder.lnk")]  # name used before version 1.4
 _NO_WINDOW = 0x08000000
 
 
@@ -39,6 +40,11 @@ def current_target():
 
 
 def ensure_folder_shortcut():
+    for old in OLD_LINKS:
+        try:
+            os.remove(old)
+        except OSError:
+            pass
     try:
         target = _pythonw()
         existing = current_target()
@@ -50,7 +56,7 @@ def ensure_folder_shortcut():
             "$s.TargetPath = " + _ps_quote(target),
             "$s.Arguments = '-m net_finder'",
             "$s.WorkingDirectory = " + _ps_quote(ROOT),
-            "$s.Description = 'Net Finder: find device IPs and scan IP ranges'",
+            "$s.Description = 'NetFinder: find device IPs and scan IP ranges'",
             "$s.IconLocation = " + _ps_quote(os.path.join(ROOT, "icon.ico") + ",0"),
             "$s.Save()",
         ])

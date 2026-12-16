@@ -1,6 +1,6 @@
-"""Starts Net Finder from this folder, whatever the current folder is.
+"""Starts NetFinder from this folder, whatever the current folder is.
 
-Used when Net Finder restarts itself with administrator rights.
+Used when NetFinder restarts itself with administrator rights.
 """
 import os
 import sys

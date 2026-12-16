@@ -75,6 +75,22 @@ class NetInfoTests(unittest.TestCase):
         self.assertFalse(netinfo.on_link("192.168.1.255", nets))
         self.assertFalse(netinfo.on_link("192.168.2.50", nets))
 
+    def test_senders_on_other_adapters_are_ignored(self):
+        import ipaddress
+        from net_finder.netinfo import Adapter, from_other_network, other_adapter_networks
+        dock = Adapter({"name": "Ethernet 3", "index": 21, "status": "Up",
+                        "ips": [{"ip": "169.254.157.130", "prefix": 16, "origin": "WellKnown"}]})
+        wifi = Adapter({"name": "Wi-Fi", "index": 5, "status": "Up",
+                        "ips": [{"ip": "192.168.30.143", "prefix": 24, "origin": "Dhcp"}]})
+        off = Adapter({"name": "Ethernet", "index": 15, "status": "Disconnected",
+                       "ips": [{"ip": "10.0.0.5", "prefix": 24, "origin": "Manual"}]})
+        others = other_adapter_networks([dock, wifi, off], dock)
+        self.assertEqual(others, [ipaddress.ip_network("192.168.30.0/24")])  # not the unplugged one
+        own = dock.networks()
+        self.assertTrue(from_other_network("192.168.30.172", own, others))   # office broadcast
+        self.assertFalse(from_other_network("192.168.0.50", own, others))    # the unit
+        self.assertFalse(from_other_network("169.254.3.4", own, others))
+
     def test_suggest_pc_address(self):
         self.assertEqual(netinfo.suggest_pc_address("192.168.0.128"), "192.168.0.250 / 255.255.255.0")
         self.assertEqual(netinfo.suggest_pc_address("10.0.0.250"), "10.0.0.251 / 255.255.255.0")
@@ -150,6 +166,49 @@ class SortTests(unittest.TestCase):
             self.assertEqual(t.tree.heading("ip", "text"), "IP address")
         finally:
             root.destroy()
+
+
+class SubnetPlanTests(unittest.TestCase):
+    """Try common subnets: which subnets, which temporary addresses, safety refusals."""
+
+    def adapter(self, ips):
+        from net_finder.netinfo import Adapter
+        return Adapter({"name": "Ethernet 3", "index": 21, "status": "Up",
+                        "ips": [{"ip": ip, "prefix": p, "origin": o} for ip, p, o in ips]})
+
+    def test_refuses_adapter_on_a_real_network(self):
+        from net_finder import subnets
+        with self.assertRaises(subnets.SubnetError):
+            subnets.plan(self.adapter([("192.168.30.92", 24, "Dhcp")]), [])
+
+    def test_plans_temp_addresses_and_skips_other_adapters(self):
+        import ipaddress
+        from net_finder import subnets
+        cable = self.adapter([("169.254.157.130", 16, "WellKnown")])
+        wifi = [ipaddress.ip_interface("192.168.1.20/24")]   # office on 192.168.1.x
+        plan = dict(subnets.plan(cable, wifi, extra=["192.168.5.0/24"]))
+        nets = {str(n) for n in plan}
+        self.assertIn("192.168.0.0/24", nets)
+        self.assertIn("192.168.5.0/24", nets)                 # extra subnet
+        self.assertNotIn("192.168.1.0/24", nets)              # never touch the office subnet
+        self.assertEqual(plan[ipaddress.ip_network("192.168.0.0/24")][0], "192.168.0.250")
+
+    def test_own_subnet_needs_no_temp_address(self):
+        import ipaddress
+        from net_finder import subnets
+        cable = self.adapter([("192.168.0.69", 24, "Manual")])
+        plan = dict(subnets.plan(cable, []))
+        self.assertIsNone(plan[ipaddress.ip_network("192.168.0.0/24")])
+        self.assertIsNotNone(plan[ipaddress.ip_network("10.0.0.0/24")])
+
+    def test_parse_extra(self):
+        from net_finder import subnets
+        self.assertEqual(subnets.parse_extra("192.168.5.0/24, 10.10.10.7"),
+                         ["192.168.5.0/24", "10.10.10.0/24"])
+        self.assertEqual(subnets.parse_extra(""), [])
+        for bad in ("10.0.0.0/16", "nonsense"):
+            with self.assertRaises(subnets.SubnetError):
+                subnets.parse_extra(bad)
 
 
 class ElevateTests(unittest.TestCase):

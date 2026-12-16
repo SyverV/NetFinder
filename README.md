@@ -1,4 +1,4 @@
-# Net Finder
+# NetFinder
 
 A small Windows program with two tabs:
 
@@ -12,11 +12,38 @@ A small Windows program with two tabs:
 
 Python 3 standard library only, Tkinter window, nothing to install.
 
+## Finding a unit on a cable
+
+Plug the unit straight into the PC (a docking station's port is fine), choose
+that adapter, then use one of:
+
+- **Find device, then power-cycle the unit.** Many units announce themselves
+  only while starting up (SLP, mDNS, SSDP, ...). Windows throws those messages
+  away unless a program has joined their multicast group, so Find device joins
+  the common discovery groups on the adapter while it searches. Tested: a unit
+  at 192.168.0.50 was caught by its SLP announcements with the PC on 169.254.x.x.
+- **Try common subnets** (no power-cycle needed; needs administrator rights).
+  For a running unit that never sends anything by itself. NetFinder gives the
+  adapter temporary extra addresses in the usual factory-default subnets
+  (192.168.0/1/2/10/100.x, 10.0.0/1.x, 172.16.0.x, plus your own under
+  **Extra subnets**, /24 or smaller), asks every address there (ARP), then
+  removes the temporary addresses and gives the adapter its automatic address
+  back. About 30-60 s. Safety:
+  - refused on an adapter that got its address from a network (DHCP), i.e. a
+    real network where extra addresses could clash with real devices;
+  - subnets that exist on another adapter (e.g. the office Wi-Fi) are skipped;
+  - the temporary addresses are only in Windows' active settings, so they are
+    gone after a restart, and an interrupted search is cleaned up at the next
+    start (`temp_addresses` in settings.json is empty when nothing is left).
+
+Senders in another adapter's subnet (e.g. office Wi-Fi broadcasts) are left out
+of the Find device list: they are not on the cable.
+
 ## Start
 
-- Double-click the **Net Finder** shortcut in this folder (the program makes
+- Double-click the **NetFinder** shortcut in this folder (the program makes
   it on its first start on each PC and fixes it if the folder moves), or
-  **Start Net Finder.bat**;
+  **Start NetFinder.bat**;
 - run **Create Desktop Shortcut.bat** once for a desktop icon.
 
 Dark mode is the default; the **Light mode / Dark mode** button at the bottom
@@ -36,7 +63,7 @@ file (see Updating). Without it everything works except the update button.
 
 ## Administrator rights
 
-Net Finder asks for administrator rights by itself at every start (Windows
+NetFinder asks for administrator rights by itself at every start (Windows
 shows its usual "make changes to this device?" prompt; answer Yes). Answer No
 and it simply runs without them. Untick **Start as administrator** at the
 bottom of the window to stop asking.

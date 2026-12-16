@@ -141,3 +141,30 @@ def suggest_pc_address(device_ip):
         if base + host != int(dev):
             return f"{ipaddress.IPv4Address(base + host)} / 255.255.255.0"
     return None
+
+
+def other_adapter_networks(adapters, searched):
+    """Subnets of the PC's other connected adapters (not link-local 169.254).
+
+    A sender inside one of these is on another network (e.g. the office Wi-Fi),
+    not on the cable being searched.
+    """
+    nets = []
+    for a in adapters:
+        if a.index == searched.index or not a.up:
+            continue
+        for n in a.networks():
+            if not n.ip.is_link_local and not n.ip.is_loopback:
+                nets.append(n.network)
+    return nets
+
+
+def from_other_network(ip, own_networks, other_networks):
+    """True if ip belongs to another adapter's subnet and not to the searched one."""
+    try:
+        addr = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    if any(addr in n.network for n in own_networks):
+        return False
+    return any(addr in net for net in other_networks)

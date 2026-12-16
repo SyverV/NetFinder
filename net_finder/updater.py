@@ -30,8 +30,10 @@ STAMP = os.path.join(ROOT, "installed_commit.txt")
 # Only these are replaced by an update; anything else in the folder is left alone.
 MANAGED = ("net_finder", "tests", "tools", "README.md", ".gitignore", "icon.ico", "icon.png",
            "NetFinder.pyw",
-           "Start Net Finder.bat", "Create Desktop Shortcut.bat",
+           "Start NetFinder.bat", "Create Desktop Shortcut.bat",
            "Create Desktop Shortcut.ps1", "Run Tests.bat")
+# Files an older version had under another name; an update deletes them.
+RENAMED_AWAY = ("Start Net Finder.bat", "Net Finder.lnk")
 
 
 class UpdateError(Exception):
@@ -202,6 +204,11 @@ def install(sha):
                     os.remove(cur)
                 shutil.move(os.path.join(old, name), cur)
         raise UpdateError(f"Could not replace the files ({e}); the old version is kept.") from None
+    for name in RENAMED_AWAY:
+        try:
+            os.remove(os.path.join(ROOT, name))
+        except OSError:
+            pass
     with open(STAMP, "w", encoding="utf-8") as f:
         f.write(sha)
     shutil.rmtree(staging, ignore_errors=True)

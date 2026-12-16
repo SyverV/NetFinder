@@ -69,14 +69,16 @@ def ping(ip, timeout_ms=500):
         _iphlp.IcmpCloseHandle(handle)
 
 
-def arp(ip):
+def arp(ip, source=None):
     """Ask on the wire for the MAC address of an on-link IP. Returns 'AA-BB-..' or None.
 
-    Only call this for addresses inside one of this PC's own subnets.
+    Only call this for addresses inside one of this PC's own subnets. `source`
+    picks which of the PC's addresses asks (default: Windows chooses).
     """
     mac = (ctypes.c_ulong * 2)()
     length = ctypes.c_ulong(6)
-    if _iphlp.SendARP(_addr(ip), 0, mac, ctypes.byref(length)) != 0 or length.value != 6:
+    src = _addr(source) if source else 0
+    if _iphlp.SendARP(_addr(ip), src, mac, ctypes.byref(length)) != 0 or length.value != 6:
         return None
     raw = bytes(mac)[:6]
     if raw == b"\0" * 6:
