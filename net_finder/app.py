@@ -1,0 +1,620 @@
+"""Net Finder window: 'Find device' and 'IP scanner' tabs."""
+import bisect
+import csv
+import ipaddress
+import os
+import queue
+import threading
+import time
+import tkinter as tk
+import webbrowser
+from tkinter import filedialog, messagebox, ttk
+
+from . import REPO, __version__, listen, netinfo, scanner, updater, winapi
+
+ACCENT = "#0f766e"  # teal: this program's own colour
+FIND_SECONDS = 60
+
+
+def _ip_key(ip):
+    try:
+        return int(ipaddress.IPv4Address(ip))
+    except ValueError:
+        return 0
+
+
+def _make_icon(root):
+    """The window icon: icon.ico from the program folder, else a drawn copy of it."""
+    ico = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "icon.ico")
+    if os.path.exists(ico):
+        try:
+            root.iconbitmap(default=ico)
+            return None
+        except tk.TclError:
+            pass
+    size = 32
+    img = tk.PhotoImage(width=size, height=size)
+    img.put(ACCENT, to=(0, 0, size, size))
+    white = "#ffffff"
+    img.put(white, to=(15, 8, 17, 24))     # trunk
+    img.put(white, to=(8, 22, 24, 24))     # bar
+    img.put(white, to=(8, 22, 10, 26))
+    img.put(white, to=(22, 22, 24, 26))
+    for x, y in ((12, 4), (5, 25), (19, 25)):
+        img.put(white, to=(x, y, x + 8, y + 5))
+    root.iconphoto(True, img)
+    return img
+
+
+class Table(ttk.Frame):
+    """A Treeview with a scrollbar, kept sorted by IP address."""
+
+    def __init__(self, parent, columns):
+        super().__init__(parent)
+        self.tree = ttk.Treeview(self, columns=[c for c, _, _ in columns], show="headings",
+                                 selectmode="browse")
+        for col, title, width in columns:
+            self.tree.heading(col, text=title)
+            self.tree.column(col, width=width, stretch=col == columns[-1][0])
+        bar = ttk.Scrollbar(self, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=bar.set)
+        self.tree.grid(row=0, column=0, sticky="nsew")
+        bar.grid(row=0, column=1, sticky="ns")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+        self.keys = []  # sorted (ip_key, iid)
+
+    def clear(self):
+        self.tree.delete(*self.tree.get_children())
+        self.keys = []
+
+    def put(self, iid, sort_ip, values):
+        if self.tree.exists(iid):
+            self.tree.item(iid, values=values)
+            return
+        key = (_ip_key(sort_ip), iid)
+        pos = bisect.bisect(self.keys, key)
+        self.keys.insert(pos, key)
+        self.tree.insert("", pos, iid=iid, values=values)
+
+    def selected_ip(self):
+        sel = self.tree.selection()
+        if not sel:
+            return None
+        ip = str(self.tree.item(sel[0], "values")[0])
+        try:
+            ipaddress.IPv4Address(ip)
+        except ValueError:
+            return None
+        return ip
+
+
+class App:
+    def __init__(self, root):
+        self.root = root
+        self.events = queue.Queue()
+        self.adapters = []
+        self.admin = winapi.is_admin()
+        root.title("Net Finder" + ("  (administrator)" if self.admin else ""))
+        root.geometry("980x620")
+        root.minsize(760, 460)
+        self._icon = _make_icon(root)
+
+        style = ttk.Style(root)
+        style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"))
+        style.configure("Title.TLabel", font=("Segoe UI", 11, "bold"), foreground=ACCENT)
+        style.configure("Hint.TLabel", foreground="#555555")
+        style.configure("Warn.TLabel", foreground="#b45309")
+
+        tabs = ttk.Notebook(root)
+        tabs.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+        self.find_tab = ttk.Frame(tabs, padding=10)
+        self.scan_tab = ttk.Frame(tabs, padding=10)
+        tabs.add(self.find_tab, text="  Find device  ")
+        tabs.add(self.scan_tab, text="  IP scanner  ")
+        self._build_find()
+        self._build_scan()
+        self._build_footer()
+
+        self.finding = None   # dict of running finder parts
+        self.scan = None
+        self.devices = {}
+        self.root.after(150, self._pump)
+        self.refresh_adapters()
+        if REPO:
+            threading.Thread(target=self._check_update_quietly, daemon=True).start()
+
+    # ------------------------------------------------------------------ find tab
+    def _build_find(self):
+        f = self.find_tab
+        f.columnconfigure(1, weight=1)
+        ttk.Label(f, text="Adapter").grid(row=0, column=0, sticky="w")
+        self.adapter_var = tk.StringVar()
+        self.adapter_box = ttk.Combobox(f, textvariable=self.adapter_var, state="readonly")
+        self.adapter_box.grid(row=0, column=1, sticky="ew", padx=6)
+        self.adapter_box.bind("<<ComboboxSelected>>", lambda e: self._show_adapter())
+        ttk.Button(f, text="Refresh", command=self.refresh_adapters).grid(row=0, column=2)
+
+        self.adapter_info = ttk.Label(f, text="Reading adapters...", style="Hint.TLabel")
+        self.adapter_info.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
+
+        admin_row = ttk.Frame(f)
+        admin_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        if self.admin:
+            ttk.Label(admin_row, text="Running as administrator: listens to all traffic on the "
+                      "cable, so devices in any subnet are found.", style="Hint.TLabel").pack(side="left")
+        else:
+            ttk.Label(admin_row, text="Without administrator rights only devices that answer "
+                      "discovery or sit in the PC's subnet are found.",
+                      style="Warn.TLabel").pack(side="left")
+            ttk.Button(admin_row, text="Restart as administrator",
+                       command=self.restart_admin).pack(side="left", padx=8)
+
+        run_row = ttk.Frame(f)
+        run_row.grid(row=3, column=0, columnspan=3, sticky="ew", pady=8)
+        self.find_btn = ttk.Button(run_row, text="Find device", style="Accent.TButton",
+                                   command=self.toggle_find)
+        self.find_btn.pack(side="left")
+        self.find_status = ttk.Label(run_row, text="Connect the device with a cable, choose the "
+                                     "adapter and press Find device.")
+        self.find_status.pack(side="left", padx=10)
+
+        self.found = Table(f, [("ip", "IP address", 130), ("mac", "MAC address", 140),
+                               ("how", "Found by", 230), ("count", "Packets", 65),
+                               ("seen", "Last seen", 75), ("note", "Note", 300)])
+        self.found.grid(row=4, column=0, columnspan=3, sticky="nsew")
+        f.rowconfigure(4, weight=1)
+        self.found.tree.bind("<Double-1>", lambda e: self.open_browser(self.found))
+
+        btns = ttk.Frame(f)
+        btns.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Button(btns, text="Copy IP", command=lambda: self.copy_ip(self.found)).pack(side="left")
+        ttk.Button(btns, text="Open in browser",
+                   command=lambda: self.open_browser(self.found)).pack(side="left", padx=6)
+        ttk.Button(btns, text="Scan this subnet",
+                   command=self.scan_selected_subnet).pack(side="left")
+        ttk.Button(btns, text="Network settings",
+                   command=self.open_network_settings).pack(side="left", padx=6)
+
+    def refresh_adapters(self):
+        self.adapter_info.configure(text="Reading adapters...")
+
+        def work():
+            try:
+                self.events.put(("adapters", netinfo.list_adapters()))
+            except Exception as e:  # noqa: BLE001 - shown to the user
+                self.events.put(("adapters_error", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_adapters(self, adapters):
+        current = self.adapter_var.get()
+        self.adapters = adapters
+        labels = [a.label() for a in adapters]
+        self.adapter_box["values"] = labels
+        if labels:
+            keep = next((i for i, a in enumerate(adapters) if a.label() == current), None)
+            self.adapter_box.current(keep if keep is not None else 0)
+        self._show_adapter()
+        if not self.range_var.get():
+            self._default_range()
+
+    def current_adapter(self):
+        i = self.adapter_box.current()
+        return self.adapters[i] if 0 <= i < len(self.adapters) else None
+
+    def _show_adapter(self):
+        a = self.current_adapter()
+        if not a:
+            self.adapter_info.configure(text="No network adapters found.")
+            return
+        parts = [f"Link: {'up, ' + a.speed if a.up else a.status.lower()}"]
+        if a.ips:
+            for ip, prefix, origin in a.ips:
+                kind = {"Dhcp": "from DHCP", "Manual": "fixed", "WellKnown": "automatic"}.get(origin, origin)
+                if ip.startswith("169.254."):
+                    kind = "automatic link-local, no DHCP on the cable"
+                parts.append(f"PC address: {ip}/{prefix} ({kind})")
+        else:
+            parts.append("PC address: none")
+        parts.append(f"MAC {a.mac}")
+        self.adapter_info.configure(text="     ".join(parts))
+
+    def toggle_find(self):
+        if self.finding:
+            self.stop_find()
+        else:
+            self.start_find()
+
+    def start_find(self):
+        a = self.current_adapter()
+        if not a:
+            return
+        if not a.up:
+            messagebox.showwarning("Net Finder", f"'{a.name}' has no link.\n\nCheck the cable and "
+                                   "that the device is switched on, then press Refresh.")
+            return
+        own = [ip for ip, _, _ in a.ips]
+        if not own:
+            messagebox.showwarning("Net Finder", f"'{a.name}' has no IPv4 address yet. Wait a "
+                                   "minute (Windows gives itself a 169.254.x.x address) and "
+                                   "press Refresh.")
+            return
+        self.found.clear()
+        self.devices = {}
+        nets = a.networks()
+        parts = {"threads": [], "stop": threading.Event(), "end": time.monotonic() + FIND_SECONDS,
+                 "adapter": a, "own": set(own), "nets": nets}
+        for ip in own:
+            if self.admin:
+                s = listen.Sniffer(ip, lambda info: self.events.put(("packet", info)),
+                                   lambda msg: self.events.put(("find_error", msg)))
+                parts["threads"].append(s)
+            p = listen.Prober(ip, lambda src, how, name: self.events.put(("reply", src, how, name)))
+            parts["threads"].append(p)
+        for n in nets:
+            if n.network.prefixlen >= 22 and not n.ip.is_link_local:
+                hosts = [str(h) for h in n.network.hosts() if str(h) not in own]
+                sc = scanner.Scan(hosts, nets,
+                                  lambda r: self.events.put(("swept", r)),
+                                  lambda d, t: None, lambda c: None,
+                                  timeout_ms=400, resolve_names=False)
+                parts["threads"].append(sc)
+        stop = parts["stop"]
+
+        def neighbour_loop():
+            while not stop.is_set():
+                try:
+                    for ip, mac, state in netinfo.neighbours(a.index):
+                        self.events.put(("neighbour", ip, mac))
+                except Exception:  # noqa: BLE001 - try again next round
+                    pass
+                stop.wait(4)
+        parts["threads"].append(threading.Thread(target=neighbour_loop, daemon=True))
+        for t in parts["threads"]:
+            t.start()
+        self.finding = parts
+        self.find_btn.configure(text="Stop")
+        self._tick_find()
+
+    def _tick_find(self):
+        if not self.finding:
+            return
+        left = int(self.finding["end"] - time.monotonic())
+        if left <= 0:
+            self.stop_find()
+            return
+        n = len(self.devices)
+        self.find_status.configure(text=f"Looking... {left} s left. {n} device(s) found. "
+                                   "Power-cycling the device often makes it announce itself.")
+        self.root.after(500, self._tick_find)
+
+    def stop_find(self):
+        parts, self.finding = self.finding, None
+        if not parts:
+            return
+        parts["stop"].set()
+        for t in parts["threads"]:
+            for name in ("stop", "cancel"):
+                if hasattr(t, name):
+                    getattr(t, name)()
+        self.find_btn.configure(text="Find device")
+        n = len(self.devices)
+        if n == 0:
+            msg = ("Nothing found. Check the link light, wait for the device to finish "
+                   "booting, then try again." + ("" if self.admin else
+                   " Restarting as administrator finds more devices."))
+        else:
+            msg = f"Done: {n} device(s) found. Double-click one to open its web page."
+        self.find_status.configure(text=msg)
+
+    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None):
+        if not self.finding:
+            return
+        if key is None:
+            if not listen.is_interesting_source(ip, self.finding["own"]):
+                return
+            key = ip
+        d = self.devices.get(key)
+        if d is None:
+            d = self.devices[key] = {"ip": ip, "mac": "", "how": [], "count": 0,
+                                     "seen": "", "name": "", "note": note}
+        if how and how not in d["how"]:
+            d["how"].append(how)
+        if mac and not d["mac"]:
+            d["mac"] = mac
+        if name and not d["name"]:
+            d["name"] = name
+        if count:
+            d["count"] += 1
+        d["seen"] = time.strftime("%H:%M:%S")
+        if d["note"] is None or key == ip:
+            d["note"] = self._note(ip) if note is None else note
+        if d["name"]:
+            d_note = f"{d['name']}. {d['note']}".strip(". ")
+        else:
+            d_note = d["note"]
+        self.found.put(key, ip, (ip, d["mac"], ", ".join(d["how"][:5]), d["count"] or "",
+                                 d["seen"], d_note))
+
+    def _note(self, ip):
+        nets = self.finding["nets"] if self.finding else []
+        try:
+            addr = ipaddress.IPv4Address(ip)
+        except ValueError:
+            return ""
+        if netinfo.on_link(ip, nets):
+            return "In the PC's subnet: reachable."
+        tip = netinfo.suggest_pc_address(ip)
+        if addr.is_link_local:
+            return "Automatic 169.254 address."
+        if tip:
+            return f"Other subnet. To reach it, give the PC e.g. {tip}."
+        return "Other subnet."
+
+    # ------------------------------------------------------------------ scan tab
+    def _build_scan(self):
+        f = self.scan_tab
+        f.columnconfigure(1, weight=1)
+        ttk.Label(f, text="Range").grid(row=0, column=0, sticky="w")
+        self.range_var = tk.StringVar()
+        entry = ttk.Entry(f, textvariable=self.range_var)
+        entry.grid(row=0, column=1, sticky="ew", padx=6)
+        entry.bind("<Return>", lambda e: self.toggle_scan())
+        self.scan_btn = ttk.Button(f, text="Scan", style="Accent.TButton", command=self.toggle_scan)
+        self.scan_btn.grid(row=0, column=2)
+        ttk.Label(f, text="e.g. 192.168.1.1-254, 192.168.1.0/24, 10.0.0.5-10.0.1.20; "
+                  "several separated by commas", style="Hint.TLabel").grid(
+            row=1, column=1, sticky="w", padx=6)
+
+        opts = ttk.Frame(f)
+        opts.grid(row=2, column=0, columnspan=3, sticky="w", pady=6)
+        ttk.Label(opts, text="Timeout (ms)").pack(side="left")
+        self.timeout_var = tk.StringVar(value="500")
+        ttk.Spinbox(opts, from_=100, to=5000, increment=100, width=6,
+                    textvariable=self.timeout_var).pack(side="left", padx=(4, 14))
+        ttk.Label(opts, text="Check ports").pack(side="left")
+        self.ports_var = tk.StringVar(value="80, 443")
+        ttk.Entry(opts, textvariable=self.ports_var, width=18).pack(side="left", padx=(4, 14))
+        self.names_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(opts, text="Look up names", variable=self.names_var).pack(side="left")
+
+        prog = ttk.Frame(f)
+        prog.grid(row=3, column=0, columnspan=3, sticky="ew")
+        prog.columnconfigure(0, weight=1)
+        self.progress = ttk.Progressbar(prog, mode="determinate")
+        self.progress.grid(row=0, column=0, sticky="ew")
+        self.scan_status = ttk.Label(prog, text="", width=34)
+        self.scan_status.grid(row=0, column=1, padx=(8, 0))
+
+        self.results = Table(f, [("ip", "IP address", 130), ("name", "Name", 220),
+                                 ("mac", "MAC address", 140), ("rtt", "Ping", 70),
+                                 ("ports", "Open ports", 200)])
+        self.results.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=(8, 0))
+        f.rowconfigure(4, weight=1)
+        self.results.tree.bind("<Double-1>", lambda e: self.open_browser(self.results))
+
+        btns = ttk.Frame(f)
+        btns.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Button(btns, text="Copy IP", command=lambda: self.copy_ip(self.results)).pack(side="left")
+        ttk.Button(btns, text="Open in browser",
+                   command=lambda: self.open_browser(self.results)).pack(side="left", padx=6)
+        ttk.Button(btns, text="Save as CSV", command=self.export_csv).pack(side="left")
+
+    def _default_range(self):
+        for a in self.adapters:
+            if not a.up:
+                continue
+            for n in a.networks():
+                if not n.ip.is_link_local and not n.ip.is_loopback:
+                    net = n.network if n.network.prefixlen >= 24 else \
+                        ipaddress.IPv4Network(f"{n.ip}/24", strict=False)
+                    self.range_var.set(str(net))
+                    return
+
+    def scan_selected_subnet(self):
+        ip = self.found.selected_ip()
+        if not ip:
+            messagebox.showinfo("Net Finder", "Select a device in the list first.")
+            return
+        self.range_var.set(str(ipaddress.IPv4Network(f"{ip}/24", strict=False)))
+        self.scan_tab.master.select(self.scan_tab)
+
+    def toggle_scan(self):
+        if self.scan:
+            self.scan.cancel()
+            self.scan_btn.configure(state="disabled")
+            self.scan_status.configure(text="Stopping...")
+            return
+        try:
+            addresses = scanner.parse_ranges(self.range_var.get())
+            ports = scanner.parse_ports(self.ports_var.get())
+            timeout = max(50, min(10000, int(self.timeout_var.get())))
+        except scanner.RangeError as e:
+            messagebox.showwarning("Net Finder", str(e))
+            return
+        except ValueError:
+            messagebox.showwarning("Net Finder", "Timeout must be a number of milliseconds.")
+            return
+        if len(addresses) > 4096 and not messagebox.askyesno(
+                "Net Finder", f"Scan {len(addresses)} addresses? This can take a few minutes."):
+            return
+        self.results.clear()
+        self.found_count = 0
+        self.progress.configure(maximum=len(addresses), value=0)
+        nets = [n for n, _ in netinfo.local_networks(self.adapters)]
+        self.scan_started = time.monotonic()
+        self.scan = scanner.Scan(
+            addresses, nets,
+            lambda r: self.events.put(("scan_result", r)),
+            lambda d, t: self.events.put(("scan_progress", d, t)),
+            lambda c: self.events.put(("scan_done", c)),
+            timeout_ms=timeout, ports=ports, resolve_names=self.names_var.get())
+        self.scan_btn.configure(text="Stop")
+        self.scan_status.configure(text=f"Scanning {len(addresses)} addresses...")
+        self.scan.start()
+
+    def export_csv(self):
+        rows = [self.results.tree.item(i, "values") for i in self.results.tree.get_children()]
+        if not rows:
+            messagebox.showinfo("Net Finder", "There are no results to save.")
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".csv",
+                                            filetypes=[("CSV", "*.csv")],
+                                            initialfile=f"ip-scan-{time.strftime('%Y-%m-%d_%H%M')}.csv")
+        if not path:
+            return
+        with open(path, "w", newline="", encoding="utf-8-sig") as fh:
+            w = csv.writer(fh, delimiter=";")
+            w.writerow(["IP address", "Name", "MAC address", "Ping", "Open ports"])
+            w.writerows(rows)
+
+    # ------------------------------------------------------------------ shared
+    def copy_ip(self, table):
+        ip = table.selected_ip()
+        if ip:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(ip)
+
+    def open_browser(self, table):
+        ip = table.selected_ip()
+        if ip:
+            webbrowser.open(f"http://{ip}/")
+
+    def open_network_settings(self):
+        import subprocess
+        subprocess.Popen(["control.exe", "ncpa.cpl"])
+
+    def restart_admin(self):
+        if winapi.relaunch_as_admin():
+            self.root.destroy()
+
+    def _pump(self):
+        try:
+            while True:
+                ev = self.events.get_nowait()
+                self._handle(ev)
+        except queue.Empty:
+            pass
+        self.root.after(150, self._pump)
+
+    def _handle(self, ev):
+        kind = ev[0]
+        if kind == "adapters":
+            self._set_adapters(ev[1])
+        elif kind == "adapters_error":
+            self.adapter_info.configure(text=f"Could not read adapters: {ev[1]}")
+        elif kind == "packet":
+            info = ev[1]
+            if info.get("dhcp_mac") and info["src"] == "0.0.0.0":
+                mac = info["dhcp_mac"]
+                want = info.get("dhcp_ip")
+                self._record(want or "(no IP yet)", "DHCP request", mac=mac,
+                             name=info.get("dhcp_name", ""), count=True, key="dhcp:" + mac,
+                             note="Asks for an address by DHCP; there is no DHCP server on "
+                             "the cable. It usually falls back to 169.254.x.x after a minute.")
+            else:
+                self._record(info["src"], f"traffic ({info['hint']})", count=True,
+                             mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""))
+        elif kind == "reply":
+            self._record(ev[1], ev[2], name=ev[3])
+        elif kind == "neighbour":
+            self._record(ev[1], "ARP table", mac=ev[2])
+        elif kind == "swept":
+            r = ev[1]
+            self._record(r["ip"], "ping" if r["rtt"] is not None else "ARP", mac=r["mac"])
+        elif kind == "find_error":
+            self.find_status.configure(text=ev[1])
+        elif kind == "scan_result":
+            r = ev[1]
+            self.found_count += 1
+            self.results.put(r["ip"], r["ip"], (
+                r["ip"], r["name"], r["mac"],
+                ("<1 ms" if r["rtt"] == 0 else f"{r['rtt']} ms") if r["rtt"] is not None
+                else "no reply (ARP only)",
+                ", ".join(str(p) for p in r["ports"])))
+        elif kind == "scan_progress":
+            if self.scan:
+                self.progress.configure(value=ev[1])
+                self.scan_status.configure(text=f"{ev[1]} / {ev[2]} checked, "
+                                           f"{self.found_count} found")
+        elif kind == "scan_done":
+            secs = time.monotonic() - self.scan_started
+            self.scan = None
+            self.scan_btn.configure(text="Scan", state="normal")
+            self.scan_status.configure(text=f"{'Stopped' if ev[1] else 'Done'}: "
+                                       f"{self.found_count} found in {secs:.0f} s")
+        elif kind == "update_available":
+            self.update_btn.configure(text="Update available - install")
+            self.update_info.configure(text=f"New: {ev[1]}")
+        elif kind == "update_result":
+            self._update_finished(*ev[1:])
+
+    # ------------------------------------------------------------------ updates
+    def _build_footer(self):
+        bar = ttk.Frame(self.root, padding=(10, 6))
+        bar.pack(fill="x")
+        ttk.Label(bar, text=f"Net Finder {__version__}", style="Hint.TLabel").pack(side="left")
+        self.update_info = ttk.Label(bar, text="", style="Hint.TLabel")
+        self.update_info.pack(side="left", padx=10)
+        self.update_btn = ttk.Button(bar, text="Check for updates", command=self.update_now)
+        self.update_btn.pack(side="right")
+
+    def _check_update_quietly(self):
+        try:
+            available, _sha, message = updater.check()
+        except updater.UpdateError:
+            return  # offline or similar: say nothing at start-up
+        if available:
+            self.events.put(("update_available", message))
+
+    def update_now(self):
+        if self.scan or self.finding:
+            messagebox.showinfo("Net Finder", "Stop the running search or scan first.")
+            return
+        self.update_btn.configure(state="disabled", text="Checking...")
+
+        def work():
+            try:
+                available, sha, message = updater.check()
+                if not available:
+                    self.events.put(("update_result", "latest", message))
+                    return
+                self.events.put(("update_result", "ask", (sha, message)))
+            except updater.UpdateError as e:
+                self.events.put(("update_result", "error", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_finished(self, status, detail):
+        self.update_btn.configure(state="normal", text="Check for updates")
+        if status == "latest":
+            self.update_info.configure(text="You have the newest version.")
+        elif status == "error":
+            messagebox.showwarning("Net Finder", f"Update failed:\n{detail}")
+        elif status == "ask":
+            sha, message = detail
+            if not messagebox.askyesno("Net Finder", f"A new version is available:\n\n{message}"
+                                       "\n\nInstall it now? Net Finder restarts afterwards."):
+                return
+            self.update_btn.configure(state="disabled", text="Updating...")
+
+            def work():
+                try:
+                    updater.install(sha)
+                    self.events.put(("update_result", "installed", ""))
+                except updater.UpdateError as e:
+                    self.events.put(("update_result", "error", str(e)))
+            threading.Thread(target=work, daemon=True).start()
+        elif status == "installed":
+            updater.restart()
+            self.root.destroy()
+
+
+def main():
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:  # noqa: BLE001 - only makes text sharper
+        pass
+    root = tk.Tk()
+    App(root)
+    root.mainloop()

@@ -1,0 +1,85 @@
+import socket
+import struct
+import unittest
+
+from net_finder import listen, netinfo, scanner
+
+
+class RangeTests(unittest.TestCase):
+    def test_cidr_skips_network_and_broadcast(self):
+        ips = scanner.parse_ranges("192.168.1.0/30")
+        self.assertEqual(ips, ["192.168.1.1", "192.168.1.2"])
+
+    def test_last_octet_range(self):
+        ips = scanner.parse_ranges("10.0.0.250-253")
+        self.assertEqual(ips, ["10.0.0.250", "10.0.0.251", "10.0.0.252", "10.0.0.253"])
+
+    def test_full_range_across_octets(self):
+        ips = scanner.parse_ranges("10.0.0.254-10.0.1.1")
+        self.assertEqual(ips, ["10.0.0.254", "10.0.0.255", "10.0.1.0", "10.0.1.1"])
+
+    def test_several_parts_sorted_and_unique(self):
+        ips = scanner.parse_ranges("10.0.0.5, 10.0.0.1-2 ,10.0.0.5")
+        self.assertEqual(ips, ["10.0.0.1", "10.0.0.2", "10.0.0.5"])
+
+    def test_bad_input(self):
+        for text in ("", "abc", "10.0.0.5-1", "10.0.0.1-300", "10.0.0.0/8"):
+            with self.assertRaises(scanner.RangeError, msg=text):
+                scanner.parse_ranges(text)
+
+    def test_ports(self):
+        self.assertEqual(scanner.parse_ports("80, 443,"), [80, 443])
+        with self.assertRaises(scanner.RangeError):
+            scanner.parse_ports("http")
+
+
+def _ip_packet(src, dst, proto, payload):
+    header = struct.pack("!BBHHHBBH4s4s", 0x45, 0, 20 + len(payload), 0, 0, 64, proto, 0,
+                         socket.inet_aton(src), socket.inet_aton(dst))
+    return header + payload
+
+
+class PacketTests(unittest.TestCase):
+    def test_udp_mdns(self):
+        udp = struct.pack("!HHHH", 5353, 5353, 8, 0)
+        info = listen.parse_ipv4(_ip_packet("192.168.0.128", "224.0.0.251", 17, udp))
+        self.assertEqual(info["src"], "192.168.0.128")
+        self.assertEqual(info["hint"], "mDNS")
+
+    def test_dhcp_request_gives_mac_and_wanted_ip(self):
+        bootp = bytearray(240)
+        bootp[28:34] = bytes.fromhex("001122aabbcc")
+        bootp[236:240] = b"\x63\x82\x53\x63"
+        bootp += bytes([50, 4]) + socket.inet_aton("192.168.1.77") + bytes([255])
+        udp = struct.pack("!HHHH", 68, 67, 8 + len(bootp), 0) + bytes(bootp)
+        info = listen.parse_ipv4(_ip_packet("0.0.0.0", "255.255.255.255", 17, udp))
+        self.assertEqual(info["dhcp_mac"], "00-11-22-AA-BB-CC")
+        self.assertEqual(info["dhcp_ip"], "192.168.1.77")
+        self.assertEqual(info["hint"], "DHCP")
+
+    def test_not_ipv4(self):
+        self.assertIsNone(listen.parse_ipv4(b"\x60" + b"\0" * 39))
+
+    def test_interesting_sources(self):
+        own = {"192.168.1.10"}
+        self.assertTrue(listen.is_interesting_source("192.168.1.20", own))
+        for ip in ("192.168.1.10", "0.0.0.0", "224.0.0.251", "255.255.255.255"):
+            self.assertFalse(listen.is_interesting_source(ip, own))
+
+
+class NetInfoTests(unittest.TestCase):
+    def test_on_link(self):
+        import ipaddress
+        nets = [ipaddress.ip_interface("192.168.1.10/24")]
+        self.assertTrue(netinfo.on_link("192.168.1.50", nets))
+        self.assertFalse(netinfo.on_link("192.168.1.255", nets))
+        self.assertFalse(netinfo.on_link("192.168.2.50", nets))
+
+    def test_suggest_pc_address(self):
+        self.assertEqual(netinfo.suggest_pc_address("192.168.0.128"), "192.168.0.250 / 255.255.255.0")
+        self.assertEqual(netinfo.suggest_pc_address("10.0.0.250"), "10.0.0.251 / 255.255.255.0")
+        self.assertIsNone(netinfo.suggest_pc_address("169.254.3.4"))
+
+
+if __name__ == "__main__":
+    unittest.main()

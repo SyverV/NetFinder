@@ -1,0 +1,202 @@
+"""Passive and semi-active discovery on one adapter.
+
+* Sniffer (needs administrator rights): reads every IPv4 packet on the adapter and
+  reports each sender, whatever subnet it is in. This finds a device with a
+  fixed IP in a different subnet, as long as it sends something (most do every
+  few seconds: mDNS, SSDP, DHCP, IGMP, NetBIOS, ...).
+* Probes (no admin needed): sends mDNS and SSDP discovery queries out of the
+  adapter and records who answers.
+"""
+import ipaddress
+import socket
+import struct
+import threading
+import time
+
+UDP_HINTS = {
+    67: "DHCP", 68: "DHCP", 53: "DNS", 123: "NTP", 137: "NetBIOS", 138: "NetBIOS",
+    161: "SNMP", 319: "PTP", 320: "PTP", 1900: "SSDP", 5353: "mDNS", 5355: "LLMNR",
+    3702: "WS-Discovery", 8700: "Dante", 8800: "Dante", 4440: "Dante", 49152: "Yamaha",
+}
+PROTO_NAMES = {1: "ICMP", 2: "IGMP", 6: "TCP", 17: "UDP"}
+
+
+def parse_ipv4(packet):
+    """Parse a raw IPv4 packet. Returns a dict or None if it is not IPv4."""
+    if len(packet) < 20 or packet[0] >> 4 != 4:
+        return None
+    ihl = (packet[0] & 0x0F) * 4
+    proto = packet[9]
+    src = socket.inet_ntoa(packet[12:16])
+    dst = socket.inet_ntoa(packet[16:20])
+    info = {"src": src, "dst": dst, "proto": PROTO_NAMES.get(proto, str(proto)),
+            "hint": PROTO_NAMES.get(proto, f"IP proto {proto}"), "sport": None, "dport": None}
+    if proto in (6, 17) and len(packet) >= ihl + 4:
+        sport, dport = struct.unpack("!HH", packet[ihl:ihl + 4])
+        info["sport"], info["dport"] = sport, dport
+        if proto == 17:
+            name = UDP_HINTS.get(sport) or UDP_HINTS.get(dport)
+            info["hint"] = name or f"UDP {dport}"
+            if dport == 67 and len(packet) >= ihl + 8:
+                info.update(parse_dhcp(packet[ihl + 8:]))
+        else:
+            info["hint"] = f"TCP {sport}"
+    return info
+
+
+def parse_dhcp(payload):
+    """MAC and requested IP from a DHCP request a device sends."""
+    out = {}
+    if len(payload) < 240 or payload[236:240] != b"\x63\x82\x53\x63":
+        return out
+    out["dhcp_mac"] = "-".join(f"{b:02X}" for b in payload[28:34])
+    ci = socket.inet_ntoa(payload[12:16])
+    if ci != "0.0.0.0":
+        out["dhcp_ip"] = ci
+    i = 240
+    while i < len(payload):
+        code = payload[i]
+        if code == 255:
+            break
+        if code == 0:
+            i += 1
+            continue
+        if i + 1 >= len(payload):
+            break
+        length = payload[i + 1]
+        value = payload[i + 2:i + 2 + length]
+        if code == 50 and length == 4:
+            out["dhcp_ip"] = socket.inet_ntoa(value)
+        elif code == 12 and value:
+            out["dhcp_name"] = value.decode("ascii", "replace")
+        i += 2 + length
+    return out
+
+
+class Sniffer(threading.Thread):
+    """Calls on_packet(info) for every IPv4 packet seen on the adapter with local_ip."""
+
+    def __init__(self, local_ip, on_packet, on_error):
+        super().__init__(daemon=True)
+        self.local_ip = local_ip
+        self.on_packet = on_packet
+        self.on_error = on_error
+        self.stop_event = threading.Event()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def run(self):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_IP)
+            s.bind((self.local_ip, 0))
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_HDRINCL, 1)
+            s.ioctl(socket.SIO_RCVALL, socket.RCVALL_ON)
+            s.settimeout(0.5)
+        except OSError as e:
+            self.on_error(f"Could not listen on {self.local_ip}: {e}")
+            return
+        try:
+            while not self.stop_event.is_set():
+                try:
+                    data = s.recv(65535)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    if self.stop_event.is_set():
+                        break
+                    continue
+                info = parse_ipv4(data)
+                if info:
+                    self.on_packet(info)
+        finally:
+            try:
+                s.ioctl(socket.SIO_RCVALL, socket.RCVALL_OFF)
+            except OSError:
+                pass
+            s.close()
+
+
+def _mdns_query():
+    # One PTR question for "_services._dns-sd._udp.local", asking for a unicast reply.
+    name = b"".join(bytes([len(p)]) + p for p in (b"_services", b"_dns-sd", b"_udp", b"local")) + b"\0"
+    return struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0) + name + struct.pack("!HH", 12, 0x8001)
+
+
+_SSDP_QUERY = (
+    "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+    'MAN: "ssdp:discover"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n'
+).encode()
+
+
+class Prober(threading.Thread):
+    """Sends mDNS/SSDP queries from local_ip every `every` s and reports who answers."""
+
+    def __init__(self, local_ip, on_reply, every=10.0):
+        super().__init__(daemon=True)
+        self.local_ip = local_ip
+        self.on_reply = on_reply
+        self.every = every
+        self.stop_event = threading.Event()
+
+    def stop(self):
+        self.stop_event.set()
+
+    def _socket(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        s.bind((self.local_ip, 0))
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(self.local_ip))
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+        s.settimeout(0.3)
+        return s
+
+    def run(self):
+        try:
+            s = self._socket()
+        except OSError:
+            return
+        queries = [(_mdns_query(), ("224.0.0.251", 5353), "mDNS"),
+                   (_SSDP_QUERY, ("239.255.255.250", 1900), "SSDP")]
+        next_send = 0.0
+        try:
+            while not self.stop_event.is_set():
+                if time.monotonic() >= next_send:
+                    for data, addr, _ in queries:
+                        try:
+                            s.sendto(data, addr)
+                        except OSError:
+                            pass
+                    next_send = time.monotonic() + self.every
+                try:
+                    data, (ip, port) = s.recvfrom(9000)
+                except (socket.timeout, OSError):
+                    continue
+                if ip != self.local_ip:
+                    self.on_reply(ip, "mDNS reply" if port == 5353 else "SSDP reply",
+                                  _reply_name(data, port))
+        finally:
+            s.close()
+
+
+def _reply_name(data, port):
+    """A short description from an SSDP reply (SERVER header), else ''."""
+    if port == 5353:
+        return ""
+    try:
+        text = data.decode("utf-8", "replace")
+    except Exception:
+        return ""
+    for line in text.split("\r\n"):
+        if line.lower().startswith("server:"):
+            return line.split(":", 1)[1].strip()[:60]
+    return ""
+
+
+def is_interesting_source(ip, own_ips):
+    if ip in own_ips:
+        return False
+    try:
+        a = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    return not (a.is_unspecified or a.is_multicast or a.is_loopback or ip == "255.255.255.255")

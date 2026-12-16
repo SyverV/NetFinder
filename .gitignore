@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+installed_commit.txt
+_update_new/
+_update_old/
