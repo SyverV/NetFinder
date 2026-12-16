@@ -46,14 +46,15 @@ _NUMBER = re.compile(r"^<?\s*(\d+(?:\.\d+)?)")
 
 
 def sort_key(value):
-    """Sort key for a table cell: IP addresses and numbers by value, empty cells last.
+    """Sort key for a table cell: IP addresses and numbers by value.
 
-    Returns (group, number, text): group 0 = IPv4 address, 1 = starts with a
-    number ("12 ms", "<1 ms", "14", "11:42:10"), 2 = other text, 3 = empty.
+    Returns (group, number, text): group -1 = empty (the lowest value, so empty
+    cells come first when ascending and last when reversed), 0 = IPv4 address,
+    1 = starts with a number ("12 ms", "<1 ms", "14", "11:42:10"), 2 = other text.
     """
     text = str(value).strip()
     if not text:
-        return (3, 0.0, "")
+        return (-1, 0.0, "")
     try:
         return (0, float(int(ipaddress.IPv4Address(text))), "")
     except ValueError:
@@ -117,13 +118,10 @@ class Table(ttk.Frame):
         def cell(iid, col):
             return sort_key(self.tree.set(iid, col))
 
-        rows = self.tree.get_children()
-        filled = [r for r in rows if cell(r, self.sort_col)[0] != 3]
-        empty = [r for r in rows if cell(r, self.sort_col)[0] == 3]
-        # Ties are broken by IP address; empty cells stay last in both directions.
-        ordered = sorted(filled, key=lambda r: (cell(r, self.sort_col), cell(r, first)),
+        # Ties are broken by IP address.
+        ordered = sorted(self.tree.get_children(),
+                         key=lambda r: (cell(r, self.sort_col), cell(r, first)),
                          reverse=self.reverse)
-        ordered += sorted(empty, key=lambda r: cell(r, first))
         for pos, iid in enumerate(ordered):
             if self.tree.index(iid) != pos:
                 self.tree.move(iid, "", pos)

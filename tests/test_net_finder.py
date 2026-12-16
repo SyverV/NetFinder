@@ -118,12 +118,12 @@ class NoBrowserTests(unittest.TestCase):
 
 
 class SortTests(unittest.TestCase):
-    def test_sort_key_orders_ips_numbers_text_then_empty(self):
+    def test_sort_key_orders_empty_ips_numbers_then_text(self):
         from net_finder.app import sort_key
-        cells = ["", "no reply (ARP only)", "12 ms", "<1 ms", "1 ms", "192.168.1.10", "192.168.1.9"]
+        cells = ["no reply (ARP only)", "12 ms", "", "<1 ms", "1 ms", "192.168.1.10", "192.168.1.9"]
         self.assertEqual(sorted(cells, key=sort_key),
-                         ["192.168.1.9", "192.168.1.10", "<1 ms", "1 ms", "12 ms",
-                          "no reply (ARP only)", ""])
+                         ["", "192.168.1.9", "192.168.1.10", "<1 ms", "1 ms", "12 ms",
+                          "no reply (ARP only)"])
 
     def test_heading_click_sorts_and_reverses(self):
         import tkinter as tk
@@ -142,9 +142,9 @@ class SortTests(unittest.TestCase):
             ips = lambda: [t.tree.set(i, "ip") for i in t.tree.get_children()]  # noqa: E731
             self.assertEqual(ips(), ["10.0.0.2", "10.0.0.9", "10.0.0.10"])  # by IP, numerically
             t.sort_by("rtt")
-            self.assertEqual(ips(), ["10.0.0.2", "10.0.0.10", "10.0.0.9"])  # empty ping last
+            self.assertEqual(ips(), ["10.0.0.9", "10.0.0.2", "10.0.0.10"])  # empty ping first
             self.assertTrue(t.tree.heading("rtt", "text").endswith("\u25b2"))
-            t.sort_by("rtt")  # second click reverses; empty still last
+            t.sort_by("rtt")  # second click reverses; empty now last
             self.assertEqual(ips(), ["10.0.0.10", "10.0.0.2", "10.0.0.9"])
             self.assertTrue(t.tree.heading("rtt", "text").endswith("\u25bc"))
             self.assertEqual(t.tree.heading("ip", "text"), "IP address")
