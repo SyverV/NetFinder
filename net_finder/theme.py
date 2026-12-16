@@ -12,6 +12,12 @@ DARK = {
 }
 
 
+# Dark-mode sizes matching light mode, in pixels at 100 % scaling.
+SIZES = {"button_pad": (2, 2), "tab_pad": (4, 0), "tab_margins": (2, 2, 2, 0),
+         "row_height": 20, "progress": 22,
+         "spin_arrow": 9, "spin_pad": (2, 0), "heading_pad": (3, 1)}
+
+
 def load_dark():
     return bool(settings.get("dark"))
 
@@ -56,10 +62,12 @@ def apply(root, dark, accent_light):
                     bordercolor=c["border"], lightcolor=c["panel"], darkcolor=c["panel"],
                     troughcolor=c["field"], focuscolor=c["accent"], selectbackground=c["select"],
                     selectforeground="#ffffff", insertcolor=c["fg"], arrowcolor=c["fg"],
-                    font=("Segoe UI", 9))
+                    font="TkDefaultFont")
     style.map(".", foreground=[("disabled", c["disabled"])])
 
-    style.configure("TButton", background=c["panel"], padding=(10, 4))
+    # Sizes and padding follow light mode (Windows "vista" theme) so the layout is
+    # the same in both modes; only the colours differ. Checked by measuring both.
+    style.configure("TButton", background=c["panel"], padding=SIZES["button_pad"])
     style.map("TButton", background=[("disabled", c["bg"]), ("pressed", c["pressed"]),
                                      ("active", c["hover"])],
               bordercolor=[("focus", c["accent"])])
@@ -75,6 +83,7 @@ def apply(root, dark, accent_light):
                   foreground=[("readonly", c["fg"]), ("disabled", c["disabled"])],
                   bordercolor=[("focus", c["accent"])],
                   background=[("active", c["hover"]), ("pressed", c["pressed"])])
+    style.configure("TSpinbox", arrowsize=SIZES["spin_arrow"], padding=SIZES["spin_pad"])
     style.map("TCombobox", selectbackground=[("readonly", c["field"])],
               selectforeground=[("readonly", c["fg"])])
     # The drop-down list of a combobox is a classic Tk listbox.
@@ -88,25 +97,32 @@ def apply(root, dark, accent_light):
     style.map("TCheckbutton", background=[("active", c["bg"])],
               indicatorbackground=[("pressed", c["hover"])])
 
-    style.configure("TNotebook", background=c["bg"], bordercolor=c["border"])
+    style.configure("TNotebook", background=c["bg"], bordercolor=c["border"],
+                    tabmargins=SIZES["tab_margins"])
     style.configure("TNotebook.Tab", background=c["panel"], foreground=c["muted"],
-                    padding=(12, 5), bordercolor=c["border"], lightcolor=c["border"])
+                    padding=SIZES["tab_pad"], bordercolor=c["border"], lightcolor=c["border"])
+    # clam gives the selected tab its own padding and a light edge through a
+    # state map, which wins over configure(); replace both.
     style.map("TNotebook.Tab", background=[("selected", c["bg"]), ("active", c["hover"])],
-              foreground=[("selected", c["fg"])], expand=[("selected", (1, 1, 1, 0))])
+              foreground=[("selected", c["fg"])],
+              padding=[("selected", SIZES["tab_pad"])],
+              lightcolor=[("selected", c["border"]), ("", c["border"])])
 
     style.configure("Treeview", background=c["panel"], fieldbackground=c["panel"],
-                    foreground=c["fg"], bordercolor=c["border"], rowheight=22)
+                    foreground=c["fg"], bordercolor=c["border"], rowheight=SIZES["row_height"])
     style.map("Treeview", background=[("selected", c["select"])],
               foreground=[("selected", "#ffffff")])
     style.configure("Treeview.Heading", background=c["heading"], foreground=c["fg"],
-                    bordercolor=c["border"], relief="flat")
+                    bordercolor=c["border"], relief="flat", padding=SIZES["heading_pad"])
     style.map("Treeview.Heading", background=[("active", c["hover"])])
 
     style.configure("TScrollbar", background=c["panel"], troughcolor=c["bg"],
                     bordercolor=c["bg"], arrowcolor=c["muted"])
     style.map("TScrollbar", background=[("active", c["hover"])])
-    style.configure("TProgressbar", background=accent_light, troughcolor=c["field"],
-                    bordercolor=c["border"])
+    for bar in ("TProgressbar", "Horizontal.TProgressbar"):
+        style.configure(bar, background=accent_light, troughcolor=c["field"],
+                        bordercolor=c["border"], lightcolor=accent_light, darkcolor=accent_light,
+                        arrowsize=SIZES["progress"] - 4)  # clam: bar height = arrowsize + 4
 
     style.configure("Hint.TLabel", foreground=c["muted"])
     style.configure("Warn.TLabel", foreground=c["warn"])

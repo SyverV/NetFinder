@@ -21,6 +21,9 @@ Python 3 standard library only, Tkinter window, nothing to install.
 
 Dark mode is the default; the **Light mode / Dark mode** button at the bottom
 switches, and the choice is remembered (`%LOCALAPPDATA%\NetFinder\settings.json`).
+Both modes have the same layout and control sizes; only the colours differ.
+The window's size, position and maximised state are remembered too (a position
+on a monitor that is no longer there is ignored).
 
 Needs Python 3.11 or newer; nothing else. If Python is missing, both .bat
 files offer to install Python 3.14 from python.org through winget, for the

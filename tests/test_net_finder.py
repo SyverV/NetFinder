@@ -81,6 +81,25 @@ class NetInfoTests(unittest.TestCase):
         self.assertIsNone(netinfo.suggest_pc_address("169.254.3.4"))
 
 
+class WindowGeometryTests(unittest.TestCase):
+    SCREEN = (0, 0, 1920, 1080)
+
+    def test_keeps_sane_geometry(self):
+        from net_finder.window_state import valid_geometry
+        self.assertEqual(valid_geometry("1200x800+100+50", self.SCREEN), "1200x800+100+50")
+        # second monitor on the left
+        self.assertEqual(valid_geometry("900x600+-1500+40", (-1920, 0, 3840, 1080)),
+                         "900x600+-1500+40")
+
+    def test_rejects_off_screen_tiny_or_garbage(self):
+        from net_finder.window_state import valid_geometry
+        self.assertIsNone(valid_geometry("1200x800+3000+50", self.SCREEN))   # monitor gone
+        self.assertIsNone(valid_geometry("1200x800+100+1070", self.SCREEN))  # below the screen
+        self.assertIsNone(valid_geometry("200x100+10+10", self.SCREEN))      # too small
+        self.assertIsNone(valid_geometry("big", self.SCREEN))
+        self.assertIsNone(valid_geometry(None, self.SCREEN))
+
+
 class ElevateTests(unittest.TestCase):
     def test_should_elevate(self):
         from net_finder.app import should_elevate

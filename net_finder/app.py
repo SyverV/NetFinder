@@ -12,7 +12,7 @@ import webbrowser
 from tkinter import filedialog, messagebox, ttk
 
 from . import (REPO, __version__, listen, netinfo, scanner, settings, shortcut, theme,
-               updater, winapi)
+               updater, winapi, window_state)
 
 ACCENT = "#0f766e"  # teal: this program's own colour
 ACCENT_LIGHT = "#2dd4bf"
@@ -99,8 +99,10 @@ class App:
         self.adapters = []
         self.admin = winapi.is_admin()
         root.title("Net Finder" + ("  (administrator)" if self.admin else ""))
-        root.geometry("980x620")
         root.minsize(760, 460)
+        self.window = window_state.WindowState(root)
+        self.window.restore()
+        root.protocol("WM_DELETE_WINDOW", self.close)
         self._icon = _make_icon(root)
 
         self.dark = theme.load_dark()
@@ -145,12 +147,9 @@ class App:
         self.adapter_info = ttk.Label(f, text="Reading adapters...", style="Hint.TLabel")
         self.adapter_info.grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 0))
 
-        admin_row = ttk.Frame(f)
-        admin_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
-        if self.admin:
-            ttk.Label(admin_row, text="Running as administrator: listens to all traffic on the "
-                      "cable, so devices in any subnet are found.", style="Hint.TLabel").pack(side="left")
-        else:
+        if not self.admin:  # as administrator nothing needs saying here
+            admin_row = ttk.Frame(f)
+            admin_row.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(6, 0))
             ttk.Label(admin_row, text="Without administrator rights only devices that answer "
                       "discovery or sit in the PC's subnet are found.",
                       style="Warn.TLabel").pack(side="left")
@@ -492,8 +491,17 @@ class App:
         subprocess.Popen(["control.exe", "ncpa.cpl"])
 
     def restart_admin(self):
+        self.window.save()  # so the administrator copy opens in the same place
         if winapi.relaunch_as_admin():
-            self.root.destroy()
+            self.close()
+
+    def close(self):
+        self.window.save()
+        if self.finding:
+            self.stop_find()
+        if self.scan:
+            self.scan.cancel()
+        self.root.destroy()
 
     def _pump(self):
         try:
@@ -619,8 +627,9 @@ class App:
                     self.events.put(("update_result", "error", str(e)))
             threading.Thread(target=work, daemon=True).start()
         elif status == "installed":
+            self.window.save()
             updater.restart()
-            self.root.destroy()
+            self.close()
 
 
 def should_elevate(argv, is_admin, always_admin):
