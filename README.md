@@ -36,8 +36,12 @@ that adapter, then use one of:
     gone after a restart, and an interrupted search is cleaned up at the next
     start (`temp_addresses` in settings.json is empty when nothing is left).
 
-Senders in another adapter's subnet (e.g. office Wi-Fi broadcasts) are left out
-of the Find device list: they are not on the cable.
+Windows hands an administrator packet listener the *broadcasts* that arrive on
+the PC's other network ports too (tested: office Wi-Fi broadcasts showed up while
+listening on the dock), and cannot say which port a packet came in on. So Find
+device leaves out senders in another adapter's subnet and the PC's own DHCP
+requests, and marks other DHCP requests (sent from 0.0.0.0) as possibly coming
+from the other network when one is connected.
 
 ## Start
 

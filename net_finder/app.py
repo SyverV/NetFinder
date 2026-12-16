@@ -684,11 +684,19 @@ class App:
             info = ev[1]
             if info.get("dhcp_mac") and info["src"] == "0.0.0.0":
                 mac = info["dhcp_mac"]
+                if mac.upper() in {a.mac.upper() for a in self.adapters if a.mac}:
+                    return  # the PC itself asking for an address
                 want = info.get("dhcp_ip")
+                note = ("Asks for an address by DHCP; there is no DHCP server on the cable. "
+                        "It usually falls back to 169.254.x.x after a minute.")
+                if self.finding and self.finding.get("others"):
+                    # Windows also hands over broadcasts from the PC's other networks and
+                    # cannot say which one a DHCP request (from 0.0.0.0) came in on.
+                    note = ("Asks for an address by DHCP. Could also be a device on your "
+                            "other network (e.g. Wi-Fi): check its MAC address.")
                 self._record(want or "(no IP yet)", "DHCP request", mac=mac,
                              name=info.get("dhcp_name", ""), count=True, key="dhcp:" + mac,
-                             note="Asks for an address by DHCP; there is no DHCP server on "
-                             "the cable. It usually falls back to 169.254.x.x after a minute.")
+                             note=note)
             else:
                 self._record(info["src"], f"traffic ({info['hint']})", count=True,
                              mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""))
