@@ -5,9 +5,9 @@
 $ErrorActionPreference = 'Stop'
 $appFolder = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-$pythonw = Get-Command pythonw -ErrorAction SilentlyContinue
+# Finds Python, or offers to install it when it is missing.
+$pythonw = & (Join-Path $appFolder 'tools\ensure_python.ps1') | Select-Object -Last 1
 if (-not $pythonw) {
-    Write-Host 'Python was not found on this PC. Install Python 3.11 or newer from python.org first.'
     Read-Host 'Press Enter to close'
     exit 1
 }
@@ -16,7 +16,7 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 $shortcutPath = Join-Path $desktop 'Net Finder.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $shortcut = $shell.CreateShortcut($shortcutPath)
-$shortcut.TargetPath = $pythonw.Source
+$shortcut.TargetPath = $pythonw
 $shortcut.Arguments = '-m net_finder'
 $shortcut.WorkingDirectory = $appFolder
 $shortcut.Description = 'Net Finder: find device IPs and scan IP ranges'

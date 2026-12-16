@@ -22,7 +22,14 @@ Python 3 standard library only, Tkinter window, nothing to install.
 Dark mode is the default; the **Light mode / Dark mode** button at the bottom
 switches, and the choice is remembered (`%LOCALAPPDATA%\NetFinder\settings.json`).
 
-Needs Python 3.11 or newer (python.org).
+Needs Python 3.11 or newer; nothing else. If Python is missing, both .bat
+files offer to install Python 3.14 from python.org through winget, for the
+current Windows user only (no admin prompt), and then carry on
+(`tools\ensure_python.ps1`). Without winget they point to python.org.
+
+Updates from the private repo also need a GitHub login on that PC: the GitHub
+CLI signed in (`winget install GitHub.cli`, then `gh auth login`) or a token
+file (see Updating). Without it everything works except the update button.
 
 ## Administrator rights
 
