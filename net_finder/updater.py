@@ -6,7 +6,8 @@ the files there with the newest ones from GitHub. Nothing is installed.
 A git checkout (a folder with .git) is updated with git instead: fetch, then a
 fast-forward only, and never while it has uncommitted changes.
 
-The repository is private, so downloads need a GitHub login. In order:
+The repository is public, so downloads need no login. If a login is
+available it is used (higher rate limits; needed if the repo is ever private):
   1. a token in %LOCALAPPDATA%\\NetFinder\\github_token.txt (read-only
      "Contents" access to this repository), or
   2. the GitHub CLI's sign-in on this PC (`gh auth login`); the token is
@@ -92,8 +93,8 @@ def _get(url, timeout=15):
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            raise UpdateError("The repository was not found. It is private, so this PC "
-                              "needs a GitHub sign-in or token (see README).") from None
+            raise UpdateError("The repository was not found on GitHub (renamed, deleted "
+                              "or made private?).") from None
         raise UpdateError(f"GitHub answered {e.code} {e.reason}") from None
     except (urllib.error.URLError, OSError) as e:
         raise UpdateError(f"No connection to GitHub ({getattr(e, 'reason', e)})") from None

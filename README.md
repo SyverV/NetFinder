@@ -100,9 +100,7 @@ files offer to install Python 3.14 from python.org through winget, for the
 current Windows user only (no admin prompt), and then carry on
 (`tools\ensure_python.ps1`). Without winget they point to python.org.
 
-Updates from the private repo also need a GitHub login on that PC: the GitHub
-CLI signed in (`winget install GitHub.cli`, then `gh auth login`) or a token
-file (see Updating). Without it everything works except the update button.
+Updates come from the public GitHub repo and need no login, only internet.
 
 ## Administrator rights
 
@@ -130,12 +128,10 @@ GitHub (`REPO` in `net_finder/__init__.py`), replaces the program files in this
 folder and restarts. The program also checks quietly at start-up and shows
 "Update available" when there is one. The desktop shortcut stays valid.
 
-While the repository is **private**, the PC needs a GitHub login to download:
-
-- on a PC with the GitHub CLI signed in (`gh auth login`), nothing more is
-  needed: the program asks `gh` for the login each time and stores nothing;
-- on any other PC, save a GitHub token with read-only "Contents" access to
-  this repository in `%LOCALAPPDATA%\NetFinder\github_token.txt`.
+The repository (github.com/SyverV/NetFinder) is **public**, so downloading
+needs no GitHub login. (If it is ever made private, a PC then needs the GitHub
+CLI signed in (`gh auth login`) or a read-only token in
+`%LOCALAPPDATA%\NetFinder\github_token.txt`; the updater uses either.)
 
 A copy that is a git folder (like `C:\Projects\NetFinder`) is updated with
 git: fetch plus fast-forward, refused while it has uncommitted changes.
