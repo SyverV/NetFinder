@@ -875,16 +875,16 @@ class App:
                     return  # the PC itself asking for an address
                 want = info.get("dhcp_ip")
                 ctx = self._context()
+                # Shown, never hidden: a unit may ask for an address it had on the office
+                # network. Windows also hands over the Wi-Fi's broadcasts and cannot say
+                # which network a request (from 0.0.0.0) came in on, so the note says so.
                 if want and ctx and netinfo.from_other_network(want, ctx["nets"],
                                                                ctx.get("others", [])):
-                    return  # asks for e.g. an office Wi-Fi address: on the other network
-                note = ("Asks for an address by DHCP; there is no DHCP server on the cable. "
-                        "It usually falls back to 169.254.x.x after a minute.")
-                if self.finding and self.finding.get("others"):
-                    # Windows also hands over broadcasts from the PC's other networks and
-                    # cannot say which one a DHCP request (from 0.0.0.0) came in on.
-                    note = ("Asks for an address by DHCP. Could also be a device on your "
-                            "other network (e.g. Wi-Fi): check its MAC address.")
+                    note = "Probably Wi-Fi: wants a Wi-Fi address."
+                elif ctx and ctx.get("others"):
+                    note = "Wants an address by DHCP. Maybe Wi-Fi: check MAC."
+                else:
+                    note = "Wants an address by DHCP; none on the cable."
                 self._record(want or "(no IP yet)", "DHCP request", mac=mac,
                              name=info.get("dhcp_name", ""), count=True, key="dhcp:" + mac,
                              note=note)

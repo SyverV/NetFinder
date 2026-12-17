@@ -76,8 +76,9 @@ Windows hands an administrator packet listener the *broadcasts* that arrive on
 the PC's other network ports too (tested: office Wi-Fi broadcasts showed up while
 listening on the dock), and cannot say which port a packet came in on. So Find
 device leaves out senders in another adapter's subnet and the PC's own DHCP
-requests, and marks other DHCP requests (sent from 0.0.0.0) as possibly coming
-from the other network when one is connected.
+requests. Other devices' DHCP requests are always shown (a unit may ask for an
+address it had on the office network), with a short note when they probably
+come from the other network.
 
 ## Start
 
