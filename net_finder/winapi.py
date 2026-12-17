@@ -86,6 +86,46 @@ def arp(ip, source=None):
     return "-".join(f"{b:02X}" for b in raw)
 
 
+class _IpNetRow(ctypes.Structure):
+    _fields_ = [("dwIndex", wintypes.DWORD), ("dwPhysAddrLen", wintypes.DWORD),
+                ("bPhysAddr", ctypes.c_ubyte * 8), ("dwAddr", wintypes.DWORD),
+                ("dwType", wintypes.DWORD)]
+
+
+_iphlp.GetIpNetTable.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.ULONG), wintypes.BOOL]
+_iphlp.GetIpNetTable.restype = wintypes.DWORD
+_ARP_DYNAMIC = 3  # MIB_IPNET_TYPE_DYNAMIC: learned from the network (not invalid/static)
+
+
+def arp_table(index):
+    """Learned (dynamic) entries of Windows' ARP table for one adapter: [(ip, mac)].
+
+    Read straight from Windows (GetIpNetTable): milliseconds, no PowerShell.
+    Raises OSError if Windows refuses.
+    """
+    size = wintypes.ULONG(0)
+    _iphlp.GetIpNetTable(None, ctypes.byref(size), False)
+    for _ in range(3):  # the table can grow between the two calls
+        buf = ctypes.create_string_buffer(size.value + 4096)
+        size = wintypes.ULONG(len(buf))
+        err = _iphlp.GetIpNetTable(buf, ctypes.byref(size), False)
+        if err == 0:
+            break
+        if err != 122:  # ERROR_INSUFFICIENT_BUFFER
+            raise OSError(err, "GetIpNetTable failed")
+    else:
+        raise OSError(122, "GetIpNetTable: table keeps growing")
+    count = ctypes.cast(buf, ctypes.POINTER(wintypes.DWORD))[0]
+    rows = (_IpNetRow * count).from_buffer_copy(buf, ctypes.sizeof(wintypes.DWORD))
+    out = []
+    for r in rows:
+        if r.dwIndex != index or r.dwType != _ARP_DYNAMIC or r.dwPhysAddrLen != 6:
+            continue
+        ip = socket.inet_ntoa(struct.pack("<I", r.dwAddr))
+        out.append((ip, "-".join(f"{b:02X}" for b in r.bPhysAddr[:6])))
+    return out
+
+
 def is_admin():
     try:
         return bool(_shell32.IsUserAnAdmin())

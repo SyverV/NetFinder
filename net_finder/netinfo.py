@@ -89,7 +89,16 @@ def list_adapters():
 
 
 def neighbours(index):
-    """Real entries of the ARP table for one adapter: [(ip, mac, state)]."""
+    """Real entries of the ARP table for one adapter: [(ip, mac, state)].
+
+    Read straight from Windows (milliseconds); PowerShell only if that fails.
+    """
+    try:
+        from .winapi import arp_table
+        return [(ip, mac, "Dynamic") for ip, mac in arp_table(index)
+                if is_unicast_host(ip) and mac not in ("00-00-00-00-00-00", "FF-FF-FF-FF-FF-FF")]
+    except OSError:
+        pass
     rows = []
     for d in _powershell(_PS_NEIGHBOURS.replace("{index}", str(int(index)))):
         ip, mac, state = d.get("ip"), d.get("mac") or "", d.get("state") or ""

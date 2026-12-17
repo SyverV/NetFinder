@@ -2,13 +2,16 @@
 # the picture's shape drawn in white on a rounded teal tile.
 # Run again after changing icon.png:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_icon.ps1
-# Sizes below 256 px are stored as classic bitmaps and 256 px as PNG: the
-# standard layout that every part of Windows (Explorer, shortcuts, taskbar) reads.
+# Sizes up to 48 px are stored as classic bitmaps (what small icons and old code
+# paths expect), 64 px and up as PNG, which Windows (Explorer, shortcuts, taskbar)
+# reads fine and which is far smaller.
 
+param([string]$Source)  # the picture; default icon.png in the program folder
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
-$src = [System.Drawing.Image]::FromFile((Join-Path $root 'icon.png'))
+if (-not $Source) { $Source = Join-Path $root 'icon.png' }
+$src = [System.Drawing.Image]::FromFile($Source)
 $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $images = @()
 
@@ -47,7 +50,7 @@ foreach ($s in $sizes) {
     $attrs.Dispose()
     $g.Dispose()
 
-    if ($s -ge 256) {
+    if ($s -ge 64) {
         $ms = New-Object System.IO.MemoryStream
         $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
         $data = $ms.ToArray()

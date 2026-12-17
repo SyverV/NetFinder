@@ -103,6 +103,15 @@ class DanteTests(unittest.TestCase):
         self.assertIsNone(listen.dante_name(b"\0" * 12 + _labels("_http._tcp.local")))
 
 
+class ArpTableTests(unittest.TestCase):
+    def test_direct_arp_read_works_and_filters_by_adapter(self):
+        from net_finder import winapi
+        self.assertEqual(winapi.arp_table(999999), [])  # no such adapter: nothing, no error
+        for ip, mac in winapi.arp_table(1) + winapi.arp_table(5):
+            self.assertEqual(len(mac.split("-")), 6)
+            self.assertEqual(len(ip.split(".")), 4)
+
+
 class NetInfoTests(unittest.TestCase):
     def test_on_link(self):
         import ipaddress
