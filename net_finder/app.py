@@ -46,6 +46,13 @@ def _make_icon(root):
 _NUMBER = re.compile(r"^<?\s*(\d+(?:\.\d+)?)")
 
 
+def artnet_note(ip):
+    """Art-Net networks are /8 (2.x.x.x or 10.x.x.x): advise a matching PC address."""
+    first = ip.split(".")[0]
+    pc = f"{first}.0.0.250" if ip != f"{first}.0.0.250" else f"{first}.0.0.249"
+    return f"Art-Net device. To reach it, give the PC e.g. {pc} / 255.0.0.0."
+
+
 def sort_key(value):
     """Sort key for a table cell: IP addresses and numbers by value.
 
@@ -538,7 +545,8 @@ class App:
             on_status=lambda text: self.events.put(("subnet_status", text)),
             on_found=lambda ip, mac, net: self.events.put(("subnet_hit", ip, mac, net)),
             on_done=lambda error: self.events.put(("subnet_done", error)),
-            on_progress=lambda done, total: self.events.put(("subnet_progress", done, total)))
+            on_progress=lambda done, total: self.events.put(("subnet_progress", done, total)),
+            on_artnet=lambda info: self.events.put(("artnet", info)))
         self._progress(None)  # moving until the asking starts
         self.subnet_job = {"thread": job, "own": {ip for ip, _, _ in a.ips},
                            "nets": a.networks(), "found": 0, "then_find": then_find,
@@ -866,6 +874,10 @@ class App:
                 if mac.upper() in {a.mac.upper() for a in self.adapters if a.mac}:
                     return  # the PC itself asking for an address
                 want = info.get("dhcp_ip")
+                ctx = self._context()
+                if want and ctx and netinfo.from_other_network(want, ctx["nets"],
+                                                               ctx.get("others", [])):
+                    return  # asks for e.g. an office Wi-Fi address: on the other network
                 note = ("Asks for an address by DHCP; there is no DHCP server on the cable. "
                         "It usually falls back to 169.254.x.x after a minute.")
                 if self.finding and self.finding.get("others"):
@@ -893,6 +905,14 @@ class App:
                 self._progress(100 * ev[1] / max(1, ev[2]))
                 if ev[1] >= ev[2]:
                     self._progress(None)  # removing the temporary addresses
+        elif kind == "artnet":
+            if self.subnet_job:
+                info = ev[1]
+                self.subnet_job["found"] += 1
+                name = info["long_name"] or info["short_name"]
+                # Answered on a temporary address that only exists on this adapter.
+                self._record(info["ip"], "Art-Net", mac=info["mac"], name=name, count=True,
+                             verified=True, note=artnet_note(info["ip"]))
         elif kind == "subnet_done":
             self._subnet_finished(ev[1])
         elif kind == "adapters_then_find":

@@ -24,7 +24,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import settings, winapi
+from . import artnet, settings, winapi
 
 # Factory-default subnets. Brand notes from the makers' manuals (checked Dec. 2026):
 #   192.168.0.x    Yamaha CL/QL consoles: 192.168.0.128 (CL/QL Editor install guides);
@@ -277,8 +277,9 @@ class SubnetSearch(threading.Thread):
     """
 
     def __init__(self, adapter, other_networks, extra, on_status, on_found, on_done,
-                 on_progress=None):
+                 on_progress=None, on_artnet=None):
         super().__init__(daemon=True)
+        self.on_artnet = on_artnet  # (info) per Art-Net device; None = no Art-Net poll
         self.on_progress = on_progress  # (done, total) while asking; None = no measure
         self.adapter = adapter
         self.other_networks = other_networks
@@ -298,16 +299,25 @@ class SubnetSearch(threading.Thread):
             if not todo:
                 raise SubnetError("No subnets left to try (they all exist on other adapters).")
             need = {net: c for net, c in todo if c}
+            art = artnet.plan(self.adapter, self.other_networks) if self.on_artnet else {}
+            need.update({net: c for net, c in art.items() if isinstance(c, list)})
             self.on_status(f"Adding {len(need)} temporary address(es)...")
             added = add_temporary(self.adapter.index, need) if need else {}
             networks = [net for net, c in todo if c is None or net in added]
             if not networks:
                 raise SubnetError("Windows did not accept the temporary addresses.")
-            names = ", ".join(str(n.network_address) + ".x" if n.prefixlen == 24 else str(n)
-                              for n in networks)
+            names = ", ".join(".".join(str(n.network_address).split(".")[:3]) + ".x"
+                              if n.prefixlen == 24 else str(n) for n in networks)
             self.on_status(f"Asking every address in {names}...")
             time.sleep(1)  # let Windows finish setting up the new subnets
             sweep(networks, added, self.on_found, self.cancel, on_progress=self.on_progress)
+            sources = {str(net): added.get(net) or (c if isinstance(c, str) else None)
+                       for net, c in art.items()}
+            sources = {net: ip for net, ip in sources.items() if ip}
+            if sources and not self.cancel.is_set():
+                self.on_status("Asking Art-Net devices (ArtPoll, e.g. Martin, MA)...")
+                artnet.poll(sources, seconds=4, rounds=3, on_reply=self.on_artnet,
+                            cancel=self.cancel)
         except SubnetError as e:
             error = str(e)
         except Exception as e:  # noqa: BLE001 - shown to the user, addresses still removed
