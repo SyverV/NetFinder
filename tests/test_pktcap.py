@@ -1,4 +1,5 @@
 """pktmon reading: LLDP (real LA12X capture), ARP and IGMP."""
+import struct
 import unittest
 
 from net_finder import pktcap as lldp
@@ -92,6 +93,21 @@ class ArpIgmpTests(unittest.TestCase):
         w._handle(arp(1, "80-6D-97-50-8C-D8", "169.254.157.130", "169.254.157.130"))  # the PC
         w._handle(arp(1, "00-1B-92-04-C4-41", "192.168.1.3", "192.168.1.3"))           # the unit
         self.assertEqual(found, [("arp", "192.168.1.3")])
+
+    def test_ipv4_traffic_becomes_a_traffic_row(self):
+        import socket
+        udp = struct.pack("!HHHH", 427, 427, 8, 0)
+        ip = (b"\x45\x00" + struct.pack("!H", 28) + bytes(4) + b"\x40\x11\x00\x00"
+              + socket.inet_aton("192.168.0.50") + socket.inet_aton("239.255.255.253") + udp)
+        found = []
+        w = lldp.PktmonWatcher("80-6D-97-50-8C-D8", lambda k, i: found.append((k, i)), print)
+        w._handle(eth("00-07-32-8F-8E-A3", 0x0800, ip, dst="01-00-5E-7F-FF-FD"))
+        self.assertEqual(found[0][0], "ipv4")
+        self.assertEqual((found[0][1]["src"], found[0][1]["hint"]), ("192.168.0.50", "SLP"))
+
+    def test_old_filter_name_is_still_cleaned_up(self):
+        self.assertIn("NetFinderIGMP", lldp.FILTER_NAMES)
+        self.assertIn("NetFinderIPv4", lldp.FILTER_NAMES)
 
     def test_search_lengths(self):
         from net_finder.app import FIND_LENGTHS

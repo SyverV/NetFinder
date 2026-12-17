@@ -31,9 +31,10 @@ from . import settings
 FILTERS = [
     ("NetFinderLLDP", ["-d", "0x88CC"]),
     ("NetFinderARP", ["-d", "ARP"]),
-    ("NetFinderIGMP", ["-d", "IPv4", "-t", "2"]),
+    ("NetFinderIPv4", ["-d", "IPv4"]),   # all IPv4 on the chosen adapter (incl. IGMP)
 ]
-FILTER_NAMES = {name for name, _ in FILTERS}
+# + a name older versions used, so their leftovers are cleaned up too
+FILTER_NAMES = {name for name, _ in FILTERS} | {"NetFinderIGMP"}
 FLAG_KEY = "pktmon_lldp_running"
 CYCLE_SECONDS = 10           # capture this long, then read what came in
 # Note: no --file-size. pktmon writes 16 MB blocks; a small limit (tested: 16 MB)
@@ -215,11 +216,14 @@ class PktmonWatcher(threading.Thread):
     (parse_igmp). on_note(text) for a skip or error message.
     """
 
-    def __init__(self, adapter_mac, on_found, on_note):
+    def __init__(self, adapter_mac, on_found, on_note, on_state=None):
         super().__init__(daemon=True)
         self.adapter_mac = (adapter_mac or "").upper()
         self.on_found = on_found
         self.on_note = on_note
+        # on_state(True) once capturing on the chosen adapter only; on_state(False)
+        # when pktmon cannot be used (busy, adapter not in its list, refused).
+        self.on_state = on_state or (lambda ok: None)
         self.stop_event = threading.Event()
 
     def stop(self):
@@ -228,16 +232,22 @@ class PktmonWatcher(threading.Thread):
     def _handle(self, frame):
         if frame[6:12] == bytes.fromhex(self.adapter_mac.replace("-", "") or "00" * 6):
             return  # the PC's own message
-        etype, _ = _ethertype(frame)
+        etype, off = _ethertype(frame)
         if etype == 0x88CC:
             info = parse_lldp(frame)
             kind = "lldp"
         elif etype == 0x0806:
             info = parse_arp(frame)
             kind = "arp"
-        else:
+        elif etype == 0x0800 and len(frame) > off + 9 and frame[off + 9] == 2:
             info = parse_igmp(frame)
             kind = "igmp"
+        elif etype == 0x0800:
+            from .listen import parse_ipv4
+            info = parse_ipv4(frame[off:])  # src, dst, hint (and DHCP details)
+            kind = "ipv4"
+        else:
+            info = None
         if info:
             self.on_found(kind, info)
 
@@ -245,29 +255,40 @@ class PktmonWatcher(threading.Thread):
         _, status = _pktmon("status")
         _, filters = _pktmon("filter", "list")
         if not is_idle(status, filters):
-            self.on_note("LLDP/ARP/IGMP skipped: another packet capture (pktmon) is in use "
-                         "on this PC.")
+            self.on_note("Packet capture busy (pktmon in use): Wi-Fi traffic may show.")
+            self.on_state(False)
             return
         os.makedirs(_data_dir(), exist_ok=True)
         etl = os.path.join(_data_dir(), "capture.etl")
         txt = os.path.join(_data_dir(), "capture.txt")
         _, comps_text = _pktmon("comp", "list")
         component = parse_components(comps_text).get(self.adapter_mac)
+        if component is None:
+            self.on_note("This adapter can't be captured on its own: Wi-Fi traffic may show.")
+            self.on_state(False)
+            return
         settings.set(FLAG_KEY, True)
         try:
             for name, args in FILTERS:
                 code, out = _pktmon("filter", "add", name, *args)
                 if code != 0:
-                    self.on_note(f"LLDP/ARP/IGMP skipped: pktmon refused a filter "
-                                 f"({out.strip()[:80]}).")
+                    self.on_note(f"Packet capture not used: pktmon refused a filter "
+                                 f"({out.strip()[:60]}).")
+                    self.on_state(False)
                     return
+            first = True
             while not self.stop_event.is_set():
-                code, out = _pktmon("start", "--capture", "--comp", "nics", "--pkt-size", "0",
-                                    "--file-name", etl)
+                # Only the chosen adapter: frames from other ports (Wi-Fi) never arrive.
+                code, out = _pktmon("start", "--capture", "--comp", str(component),
+                                    "--pkt-size", "0", "--file-name", etl)
                 if code != 0:
-                    self.on_note(f"LLDP/ARP/IGMP skipped: pktmon did not start "
-                                 f"({out.strip()[:80]}).")
+                    self.on_note(f"Packet capture not used: pktmon did not start "
+                                 f"({out.strip()[:60]}).")
+                    self.on_state(False)
                     return
+                if first:
+                    self.on_state(True)
+                    first = False
                 self.stop_event.wait(CYCLE_SECONDS)
                 _pktmon("stop")
                 _pktmon("etl2txt", etl, "--out", txt, "--hex")

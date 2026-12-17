@@ -72,13 +72,15 @@ that adapter, then use one of:
     gone after a restart, and an interrupted search is cleaned up at the next
     start (`temp_addresses` in settings.json is empty when nothing is left).
 
-Windows hands an administrator packet listener the *broadcasts* that arrive on
-the PC's other network ports too (tested: office Wi-Fi broadcasts showed up while
-listening on the dock), and cannot say which port a packet came in on. Find
-device still shows everything except the PC's own traffic: devices in the
-Wi-Fi's subnet get the note "In your Wi-Fi's subnet: maybe on the Wi-Fi", and
-DHCP requests that probably come from the Wi-Fi are noted as such. If office
-devices get in the way, turn Wi-Fi off while searching.
+Windows hands NetFinder's plain listener the *broadcasts* that arrive on the PC's
+other network ports too (tested: office Wi-Fi broadcasts showed up while
+listening on the dock), and cannot say which port a packet came in on. So, as
+administrator, Find device listens with pktmon **on the chosen adapter only**:
+Wi-Fi traffic never reaches it, nothing needs filtering (tested with Wi-Fi on:
+only the cable's devices showed). Only when pktmon is busy (or the adapter is not
+in its list) does it fall back to the plain listener, and then devices in the
+Wi-Fi's subnet are noted "maybe on the Wi-Fi"; turn Wi-Fi off if they get in the
+way. Rows come from pktmon in rounds of about 10 s.
 
 ## Start
 

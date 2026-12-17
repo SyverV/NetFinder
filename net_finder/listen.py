@@ -17,6 +17,7 @@ UDP_HINTS = {
     67: "DHCP", 68: "DHCP", 53: "DNS", 123: "NTP", 137: "NetBIOS", 138: "NetBIOS",
     161: "SNMP", 319: "PTP", 320: "PTP", 1900: "SSDP", 5353: "mDNS", 5355: "LLMNR",
     3702: "WS-Discovery", 8700: "Dante", 8800: "Dante", 4440: "Dante", 49152: "Yamaha",
+    427: "SLP", 6454: "Art-Net", 5568: "sACN", 17220: "AVDECC", 9875: "SAP (AES67)",
 }
 PROTO_NAMES = {1: "ICMP", 2: "IGMP", 6: "TCP", 17: "UDP"}
 

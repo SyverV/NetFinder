@@ -426,11 +426,15 @@ class App:
         parts = {"threads": [], "stop": threading.Event(), "started": time.monotonic(),
                  "end": time.monotonic() + seconds if seconds else None,
                  "adapter": a, "own": set(own), "nets": nets,
-                 "others": netinfo.other_adapter_networks(self.adapters, a), "note": note}
+                 "others": netinfo.other_adapter_networks(self.adapters, a), "note": note,
+                 # pktmon capturing on this adapter only? None = not known yet (plain
+                 # listener rows are held back), True = use only its rows, False = not used.
+                 "pktmon": None if self.admin else False, "held": []}
         if self.admin:
             parts["threads"].append(pktcap.PktmonWatcher(
                 a.mac, on_found=lambda kind, info: self.events.put(("pkt", kind, info)),
-                on_note=lambda text: self.events.put(("find_note", text))))
+                on_note=lambda text: self.events.put(("find_note", text)),
+                on_state=lambda ok: self.events.put(("pktmon_state", ok))))
         for ip in own:
             if self.admin:
                 s = listen.Sniffer(ip, lambda info: self.events.put(("packet", info)),
@@ -603,6 +607,45 @@ class App:
             if n else "Try common subnets done: nothing answered. Temporary addresses removed. "
                       "If you know the unit's subnet, add it under Extra subnets.")
 
+    def _plain(self, handler, item):
+        """A row from the plain listener or discovery sockets, which also hear other
+        network ports (Wi-Fi). Dropped while pktmon captures on the chosen adapter
+        only; held until it is known whether it does."""
+        state = self.finding.get("pktmon") if self.finding else False
+        if state is None:
+            self.finding["held"].append((handler, item))
+        elif not state:
+            handler(item)
+
+    def _handle_packet(self, info, on_cable=False):
+        """on_cable: came from the capture on the chosen adapter (certain), not the
+        plain listener (which also hears other ports)."""
+        if info.get("dhcp_mac") and info["src"] == "0.0.0.0":
+            mac = info["dhcp_mac"]
+            if mac.upper() in {a.mac.upper() for a in self.adapters if a.mac}:
+                return  # the PC itself asking for an address
+            want = info.get("dhcp_ip")
+            ctx = self._context()
+            # Shown, never hidden: a unit may ask for an address it had on the office
+            # network. Windows also hands over the Wi-Fi's broadcasts and cannot say
+            # which network a request (from 0.0.0.0) came in on, so the note says so.
+            if on_cable:
+                note = "Wants an address by DHCP; none on the cable."
+            elif want and ctx and netinfo.from_other_network(want, ctx["nets"],
+                                                             ctx.get("others", [])):
+                note = "Probably Wi-Fi: wants a Wi-Fi address."
+            elif ctx and ctx.get("others"):
+                note = "Wants an address by DHCP. Maybe Wi-Fi: check MAC."
+            else:
+                note = "Wants an address by DHCP; none on the cable."
+            self._record(want or "(no IP yet)", "DHCP request", mac=mac,
+                         name=info.get("dhcp_name", ""), count=True, key="dhcp:" + mac,
+                         note=note)
+        else:
+            self._record(info["src"], f"traffic ({info['hint']})", count=True,
+                         mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""),
+                         on_cable=on_cable)
+
     def _handle_captured(self, kind, info):
         if kind == "lldp":
             label = info["description"] or info["name"]
@@ -610,7 +653,8 @@ class App:
                 label = f'{info["name"]} ({info["description"]})'
             if info["ips"]:
                 for ip in info["ips"]:
-                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True)
+                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True,
+                                 on_cable=True)
             else:
                 self._record("(no IP in LLDP)", "LLDP", mac=info["src_mac"], name=label,
                              count=True, key="lldp:" + info["src_mac"],
@@ -618,15 +662,18 @@ class App:
         elif kind == "arp":
             how = {"announcement": "ARP announcement", "probe": "ARP probe (claims this IP)",
                    "reply": "ARP", "request": "ARP"}[info["kind"]]
-            self._record(info["ip"], how, mac=info["src_mac"], count=True)
+            self._record(info["ip"], how, mac=info["src_mac"], count=True, on_cable=True)
         elif kind == "igmp":
-            self._record(info["ip"], "IGMP", mac=info["src_mac"], count=True)
+            self._record(info["ip"], "IGMP", mac=info["src_mac"], count=True, on_cable=True)
+        elif kind == "ipv4":
+            self._handle_packet(info, on_cable=True)
 
     def _context(self):
         """own IPs and networks of the adapter being searched (Find device or subnets)."""
         return self.finding or self.subnet_job
 
-    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None):
+    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None,
+                on_cable=False):
         """Add or update a row. Nothing is hidden for being in another network's subnet
         (owner's decision): such rows get a note instead; turn Wi-Fi off if they get in
         the way."""
@@ -651,7 +698,7 @@ class App:
             d["count"] += 1
         d["seen"] = time.strftime("%H:%M:%S")
         if d["note"] is None or key == ip:
-            d["note"] = self._note(ip) if note is None else note
+            d["note"] = self._note(ip, on_cable) if note is None else note
         if d["name"]:
             d_note = f"{d['name']}. {d['note']}".strip(". ")
         else:
@@ -659,7 +706,7 @@ class App:
         self.found.put(key, ip, (ip, d["mac"], ", ".join(d["how"][:5]), d["count"] or "",
                                  d["seen"], d_note))
 
-    def _note(self, ip):
+    def _note(self, ip, on_cable=False):
         ctx = self._context()
         nets = ctx["nets"] if ctx else []
         try:
@@ -674,6 +721,8 @@ class App:
         others = ctx.get("others", []) if ctx else []
         if any(addr in net for net in others):
             # Giving the cable the same subnet as e.g. the office Wi-Fi would clash.
+            if on_cable:
+                return "On the cable, in your Wi-Fi's subnet: turn Wi-Fi off to reach it."
             return "In your Wi-Fi's subnet: maybe on the Wi-Fi. Turn Wi-Fi off to check."
         if tip:
             return f"Other subnet. To reach it, give the PC e.g. {tip}."
@@ -862,30 +911,8 @@ class App:
             self._set_adapters(ev[1])
         elif kind == "adapters_error":
             self.adapter_info.configure(text=f"Could not read adapters: {ev[1]}")
-        elif kind == "packet":
-            info = ev[1]
-            if info.get("dhcp_mac") and info["src"] == "0.0.0.0":
-                mac = info["dhcp_mac"]
-                if mac.upper() in {a.mac.upper() for a in self.adapters if a.mac}:
-                    return  # the PC itself asking for an address
-                want = info.get("dhcp_ip")
-                ctx = self._context()
-                # Shown, never hidden: a unit may ask for an address it had on the office
-                # network. Windows also hands over the Wi-Fi's broadcasts and cannot say
-                # which network a request (from 0.0.0.0) came in on, so the note says so.
-                if want and ctx and netinfo.from_other_network(want, ctx["nets"],
-                                                               ctx.get("others", [])):
-                    note = "Probably Wi-Fi: wants a Wi-Fi address."
-                elif ctx and ctx.get("others"):
-                    note = "Wants an address by DHCP. Maybe Wi-Fi: check MAC."
-                else:
-                    note = "Wants an address by DHCP; none on the cable."
-                self._record(want or "(no IP yet)", "DHCP request", mac=mac,
-                             name=info.get("dhcp_name", ""), count=True, key="dhcp:" + mac,
-                             note=note)
-            else:
-                self._record(info["src"], f"traffic ({info['hint']})", count=True,
-                             mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""))
+        elif kind == "packet":  # plain listener: may include other ports' broadcasts
+            self._plain(self._handle_packet, ev[1])
         elif kind == "subnet_status":
             if self.subnet_job:
                 step = "Step 1 of 2: " if self.subnet_job.get("then_find") else ""
@@ -894,7 +921,8 @@ class App:
             if self.subnet_job:
                 self.subnet_job["found"] += 1
                 net = ev[3]
-                self._record(ev[1], f"ARP in {net.network_address}/{net.prefixlen}", mac=ev[2])
+                self._record(ev[1], f"ARP in {net.network_address}/{net.prefixlen}", mac=ev[2],
+                             on_cable=True)
         elif kind == "subnet_progress":
             if self.subnet_job:
                 self._progress(100 * ev[1] / max(1, ev[2]))
@@ -922,13 +950,21 @@ class App:
         elif kind == "find_note":
             if self.finding:
                 self.finding["note"] = ev[1]
-        elif kind == "reply":
-            self._record(ev[1], ev[2], name=ev[3])
+        elif kind == "reply":  # discovery sockets: may also hear other networks
+            self._plain(lambda r: self._record(r[0], r[1], name=r[2]), ev[1:])
+        elif kind == "pktmon_state":
+            if self.finding:
+                self.finding["pktmon"] = ev[1]
+                held, self.finding["held"] = self.finding["held"], []
+                if not ev[1]:  # pktmon not usable: show what the plain listener heard
+                    for handler, item in held:
+                        handler(item)
         elif kind == "neighbour":
-            self._record(ev[1], "ARP table", mac=ev[2])
+            self._record(ev[1], "ARP table", mac=ev[2], on_cable=True)
         elif kind == "swept":
             r = ev[1]
-            self._record(r["ip"], "ping" if r["rtt"] is not None else "ARP", mac=r["mac"])
+            self._record(r["ip"], "ping" if r["rtt"] is not None else "ARP", mac=r["mac"],
+                         on_cable=True)
         elif kind == "find_error":
             self.find_status.configure(text=ev[1])
         elif kind == "scan_result":
