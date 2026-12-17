@@ -39,11 +39,13 @@ that adapter, then use one of:
   shown even when the IP is in another network's subnet.
 - **Art-Net (lighting: Martin, MA, Robe, Chauvet)** is part of Try common subnets (and so
   of Find device's step 1). Art-Net gear sits in 2.x.x.x/8 or 10.x.x.x/8, too
-  large to ask address by address, so NetFinder briefly adds 2.0.0.250/8 and
-  10.255.255.250/8 and sends one ArtPoll; every Art-Net device answers with its
-  IP and name. Tested: a Martin MAC Aura XIP at 2.161.80.233, which sends nothing
-  on its own, showed as "MAC Aura XIP" within seconds. While 2.0.0.250/8 is on,
-  internet addresses in 2.x.x.x are routed to the cable for a few seconds.
+  large to ask address by address, so NetFinder briefly adds the addresses
+  2.0.0.250 and 10.255.255.250 to the adapter and broadcasts one ArtPoll; every
+  Art-Net device answers with its IP and name. Tested: a Martin MAC Aura XIP at
+  2.161.80.233, which sends nothing on its own, showed as "MAC Aura XIP" within
+  seconds. The addresses get no network range (/32), so internet traffic is
+  never sent to the cable (an earlier /8 version sent Windows' own internet
+  check, at 2.23.13.x, to the cable: "No internet" for about 1.5 minutes).
   Networks used by another adapter (e.g. an office network in 10.x) are skipped.
   Robe fixtures and Chauvet Net-X nodes default to 2.x.x.x (255.0.0.0) per their
   manuals. Only devices with Art-Net switched on answer: sACN-only devices don't.
