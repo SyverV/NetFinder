@@ -5,6 +5,9 @@ address by address. Instead one ArtPoll message is broadcast, and every
 Art-Net device answers with an ArtPollReply holding its IP, short name, long
 name and MAC. The PC needs an address in the device's network for the answer
 to reach it, so a search adds temporary addresses (as Try common subnets does).
+Those get no network range (/32), so no internet traffic is routed to the cable,
+and the poll goes only to 255.255.255.255 from that address (not to 2.255.255.255,
+which without a route would leave through the internet connection).
 Spec: Art-Net 4, Artistic Licence (art-net.org.uk).
 """
 import ipaddress
@@ -94,8 +97,8 @@ def poll(sources, seconds=4.0, rounds=3, on_reply=None, cancel=None):
         next_round, done_rounds = 0.0, 0
         while time.monotonic() < end and not (cancel and cancel.is_set()):
             if done_rounds < rounds and time.monotonic() >= next_round:
-                for s, bcast in senders:
-                    for dest in (bcast, "255.255.255.255"):
+                for s, _bcast in senders:
+                    for dest in ("255.255.255.255",):
                         try:
                             s.sendto(artpoll(), (dest, PORT))
                         except OSError:

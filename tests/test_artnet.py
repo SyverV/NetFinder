@@ -47,6 +47,40 @@ class ArtnetTests(unittest.TestCase):
         self.assertEqual(artnet.plan(on_2, [])[ipaddress.ip_network("2.0.0.0/8")], "2.0.0.10")
 
 
+class ArtnetAddressTests(unittest.TestCase):
+    """Art-Net temporary addresses must not route 2.x / 10.x (internet) to the cable."""
+
+    def test_artnet_addresses_get_no_network_range(self):
+        from unittest import mock
+        from net_finder import subnets
+        dock = Adapter({"name": "Ethernet 3", "index": 21, "status": "Up",
+                        "ips": [{"ip": "169.254.157.130", "prefix": 16, "origin": "WellKnown"}]})
+        seen = {}
+
+        def fake_add(index, need, prefix_of=None):
+            for net in need:
+                seen[str(net)] = prefix_of(net) if prefix_of else net.prefixlen
+            return {net: c[0] for net, c in need.items()}
+
+        job = subnets.SubnetSearch(dock, [], [], lambda t: None, lambda *a: None,
+                                   lambda e: None, on_artnet=lambda i: None)
+        with mock.patch.object(subnets, "add_temporary", fake_add), \
+                mock.patch.object(subnets, "sweep"), \
+                mock.patch.object(subnets.artnet, "poll", return_value={}), \
+                mock.patch.object(subnets, "remove_temporary"), \
+                mock.patch.object(subnets, "restore_automatic_address", return_value="169.254.1.1"), \
+                mock.patch.object(subnets.time, "sleep"):
+            job.run()
+        self.assertEqual(seen["2.0.0.0/8"], 32)
+        self.assertEqual(seen["10.0.0.0/8"], 32)
+        self.assertEqual(seen["192.168.0.0/24"], 24)
+
+    def test_poll_never_uses_directed_broadcast(self):
+        import inspect
+        src = inspect.getsource(artnet.poll)
+        self.assertNotIn("(bcast,", src)
+
+
 class ArtnetNoteTests(unittest.TestCase):
     def test_note_advises_a_slash_8_address(self):
         from net_finder.app import artnet_note

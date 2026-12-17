@@ -112,8 +112,10 @@ def _remember(entries):
     settings.set(LEFTOVER_KEY, entries)
 
 
-def add_temporary(index, candidates_by_net):
-    """Add one temporary /24 address per subnet. Returns {network: ip} of the ones that work.
+def add_temporary(index, candidates_by_net, prefix_of=None):
+    """Add one temporary address per subnet. Returns {network: ip} of the ones that work.
+
+    prefix_of(network) gives the prefix length to use (default: the network's own).
 
     Each subnet tries its candidates in turn; an address Windows reports as a
     duplicate (another device has it) is removed and the next one tried.
@@ -127,7 +129,8 @@ def add_temporary(index, candidates_by_net):
         _remember([{"index": index, "ip": ip} for ip in list(added.values()) + list(batch.values())])
         script = "; ".join(
             f"New-NetIPAddress -InterfaceIndex {int(index)} -IPAddress {ip} -PrefixLength "
-            f"{net.prefixlen} -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Out-Null"
+            f"{prefix_of(net) if prefix_of else net.prefixlen} -PolicyStore ActiveStore "
+            "-ErrorAction SilentlyContinue | Out-Null"
             for net, ip in batch.items())
         _powershell(script)
         states = _address_states(index, list(batch.values()), wait=8)
@@ -305,7 +308,12 @@ class SubnetSearch(threading.Thread):
             art = artnet.plan(self.adapter, self.other_networks) if self.on_artnet else {}
             need.update({net: c for net, c in art.items() if isinstance(c, list)})
             self.on_status(f"Adding {len(need)} temporary address(es)...")
-            added = add_temporary(self.adapter.index, need) if need else {}
+            # Art-Net addresses get no network range (/32): a /8 would route every
+            # 2.x.x.x / 10.x.x.x address to the cable, and 2.x holds big parts of the
+            # internet (Akamai; Windows' own internet check resolved to 2.23.13.x and
+            # failed, showing "No internet" for minutes).
+            added = add_temporary(self.adapter.index, need,
+                                  prefix_of=lambda n: 32 if n in art else n.prefixlen) if need else {}
             networks = [net for net, c in todo if c is None or net in added]
             if not networks:
                 raise SubnetError("Windows did not accept the temporary addresses.")
