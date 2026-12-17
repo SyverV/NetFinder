@@ -610,8 +610,7 @@ class App:
                 label = f'{info["name"]} ({info["description"]})'
             if info["ips"]:
                 for ip in info["ips"]:
-                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True,
-                                 verified=True)
+                    self._record(ip, "LLDP", mac=info["src_mac"], name=label, count=True)
             else:
                 self._record("(no IP in LLDP)", "LLDP", mac=info["src_mac"], name=label,
                              count=True, key="lldp:" + info["src_mac"],
@@ -619,26 +618,24 @@ class App:
         elif kind == "arp":
             how = {"announcement": "ARP announcement", "probe": "ARP probe (claims this IP)",
                    "reply": "ARP", "request": "ARP"}[info["kind"]]
-            self._record(info["ip"], how, mac=info["src_mac"], count=True, verified=True)
+            self._record(info["ip"], how, mac=info["src_mac"], count=True)
         elif kind == "igmp":
-            self._record(info["ip"], "IGMP", mac=info["src_mac"], count=True, verified=True)
+            self._record(info["ip"], "IGMP", mac=info["src_mac"], count=True)
 
     def _context(self):
         """own IPs and networks of the adapter being searched (Find device or subnets)."""
         return self.finding or self.subnet_job
 
-    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None,
-                verified=False):
-        """Add or update a row. verified: the packet capture confirmed it came in on the
-        chosen adapter, so it is shown even if its IP is in another adapter's subnet."""
+    def _record(self, ip, how, mac="", name="", count=False, key=None, note=None):
+        """Add or update a row. Nothing is hidden for being in another network's subnet
+        (owner's decision): such rows get a note instead; turn Wi-Fi off if they get in
+        the way."""
         ctx = self._context()
         if not ctx:
             return
         if key is None:
             if not listen.is_interesting_source(ip, ctx["own"]):
                 return
-            if not verified and netinfo.from_other_network(ip, ctx["nets"], ctx.get("others", [])):
-                return  # e.g. office Wi-Fi broadcasts: not a device on this cable
             key = ip
         d = self.devices.get(key)
         if d is None:
@@ -677,9 +674,7 @@ class App:
         others = ctx.get("others", []) if ctx else []
         if any(addr in net for net in others):
             # Giving the cable the same subnet as e.g. the office Wi-Fi would clash.
-            return ("Same subnet as your other network (e.g. Wi-Fi). Turn that off, then "
-                    f"give the PC e.g. {tip}." if tip else
-                    "Same subnet as your other network (e.g. Wi-Fi): turn that off first.")
+            return "In your Wi-Fi's subnet: maybe on the Wi-Fi. Turn Wi-Fi off to check."
         if tip:
             return f"Other subnet. To reach it, give the PC e.g. {tip}."
         return "Other subnet."
@@ -911,8 +906,7 @@ class App:
                 self.subnet_job["found"] += 1
                 name = info["long_name"] or info["short_name"]
                 # Answered on a temporary address that only exists on this adapter.
-                self._record(info["ip"], "Art-Net", mac=info["mac"], name=name, count=True,
-                             verified=True, note=artnet_note(info["ip"]))
+                self._record(info["ip"], "Art-Net", mac=info["mac"], name=name, count=True, note=artnet_note(info["ip"]))
         elif kind == "subnet_done":
             self._subnet_finished(ev[1])
         elif kind == "adapters_then_find":
