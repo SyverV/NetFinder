@@ -1,6 +1,6 @@
 """NetFinder: find the IP of a device on an Ethernet cable, and scan IP ranges."""
 
-__version__ = "1.8.0"
+__version__ = "1.8.1"
 
 # GitHub repository the Update button downloads from ("owner/name"), and its branch.
 REPO = "SyverV/NetFinder"

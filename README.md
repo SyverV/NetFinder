@@ -37,7 +37,7 @@ that adapter, then use one of:
   closed mid-search). pktmon reserves about 384 MB of memory while it captures.
   Only frames that came in on the chosen adapter are used, so these rows are
   shown even when the IP is in another network's subnet.
-- **Art-Net (lighting: Martin, MA, ...)** is part of Try common subnets (and so
+- **Art-Net (lighting: Martin, MA, Robe, Chauvet)** is part of Try common subnets (and so
   of Find device's step 1). Art-Net gear sits in 2.x.x.x/8 or 10.x.x.x/8, too
   large to ask address by address, so NetFinder briefly adds 2.0.0.250/8 and
   10.255.255.250/8 and sends one ArtPoll; every Art-Net device answers with its
@@ -45,6 +45,8 @@ that adapter, then use one of:
   on its own, showed as "MAC Aura XIP" within seconds. While 2.0.0.250/8 is on,
   internet addresses in 2.x.x.x are routed to the cable for a few seconds.
   Networks used by another adapter (e.g. an office network in 10.x) are skipped.
+  Robe fixtures and Chauvet Net-X nodes default to 2.x.x.x (255.0.0.0) per their
+  manuals. Only devices with Art-Net switched on answer: sACN-only devices don't.
 - **Search length**: Find device runs 1, 2 or 5 minutes or until you press Stop
   (remembered). Use longer for units that take a while to boot.
 - **"also try common subnets"** (ticked by default, remembered; administrator):

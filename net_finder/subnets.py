@@ -34,8 +34,11 @@ from . import artnet, settings, winapi
 #   192.168.100.x  MA Lighting network switch (MA help: factory defaults)
 #   the rest       common defaults of other makers
 # Not coverable here: grandMA3 uses DHCP, else automatic 169.254.x.x (Find device
-# covers that); Art-Net gear (e.g. Martin, MA nodes) defaults to 2.x.x.x/8 or
-# 10.x.x.x/8, far too large to ask address by address.
+# covers that); Art-Net gear defaults to 2.x.x.x/8 or 10.x.x.x/8, far too large to
+# ask address by address: Martin and MA nodes, Robe fixtures (2.x.x.x, 255.0.0.0,
+# Robe REAP manual), Chauvet Net-X II (2.x.x.x, 255.0.0.0) and Net-X (2.x or 10.x
+# by its Net setting). Those are found with ArtPoll instead (artnet.py), as long
+# as Art-Net is switched on; sACN-only devices do not answer it.
 DEFAULT_SUBNETS = [
     "192.168.0.0/24", "192.168.1.0/24", "192.168.2.0/24", "192.168.10.0/24",
     "192.168.100.0/24", "10.0.0.0/24", "10.0.1.0/24", "172.16.0.0/24",
