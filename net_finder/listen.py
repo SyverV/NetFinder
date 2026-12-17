@@ -16,10 +16,73 @@ import time
 UDP_HINTS = {
     67: "DHCP", 68: "DHCP", 53: "DNS", 123: "NTP", 137: "NetBIOS", 138: "NetBIOS",
     161: "SNMP", 319: "PTP", 320: "PTP", 1900: "SSDP", 5353: "mDNS", 5355: "LLMNR",
-    3702: "WS-Discovery", 8700: "Dante", 8800: "Dante", 4440: "Dante", 49152: "Yamaha",
+    3702: "WS-Discovery", 49152: "Yamaha",
     427: "SLP", 6454: "Art-Net", 5568: "sACN", 17220: "AVDECC", 9875: "SAP (AES67)",
 }
 PROTO_NAMES = {1: "ICMP", 2: "IGMP", 6: "TCP", 17: "UDP"}
+
+
+# Dante ports (Audinate FAQ "Which network ports does Dante use?"): multicast
+# audio 4321, control/monitoring 8700-8708 and 8800, 4440, 4444, 4455, unicast
+# audio 14336-14591 (Dante Via 34336-34600). mDNS (5353) and PTP (319/320) are
+# shared with other gear; Dante's own mDNS announcements are recognised by name.
+DANTE_PORTS = {4321, 8800, 4440, 4444, 4455} | set(range(8700, 8709))
+DANTE_RANGES = ((14336, 14591), (34336, 34600))
+
+
+def is_dante_port(port):
+    return port in DANTE_PORTS or any(lo <= port <= hi for lo, hi in DANTE_RANGES)
+
+
+def _dns_name(msg, pos, depth=0):
+    """Read a (possibly compressed) DNS name; returns (name, position after it)."""
+    labels, end = [], None
+    while pos < len(msg) and depth < 20:
+        n = msg[pos]
+        if n == 0:
+            pos += 1
+            break
+        if n & 0xC0 == 0xC0:  # pointer
+            if pos + 1 >= len(msg):
+                break
+            target = ((n & 0x3F) << 8) | msg[pos + 1]
+            if end is None:
+                end = pos + 2
+            pos, depth = target, depth + 1
+            continue
+        labels.append(msg[pos + 1:pos + 1 + n].decode("utf-8", "replace"))
+        pos += 1 + n
+    return ".".join(labels), (end if end is not None else pos)
+
+
+def dante_name(msg):
+    """The Dante device name from an mDNS message about Dante's services
+    (`<name>._netaudio-arc._udp.local` and similar), or None if it is not Dante."""
+    if b"_netaudio" not in msg or len(msg) < 12:
+        return None
+    try:
+        qd, an, ns, ar = struct.unpack("!HHHH", msg[4:12])
+        pos = 12
+        for _ in range(qd):
+            _, pos = _dns_name(msg, pos)
+            pos += 4
+        names = []
+        for _ in range(an + ns + ar):
+            name, pos = _dns_name(msg, pos)
+            rtype, _cls, _ttl, rdlen = struct.unpack("!HHIH", msg[pos:pos + 10])
+            pos += 10
+            names.append(name)
+            if rtype == 12:  # PTR: the instance name is in the data
+                names.append(_dns_name(msg, pos)[0])
+            pos += rdlen
+    except (struct.error, IndexError):
+        names = []
+    for name in names:
+        if "._netaudio-" in name:
+            instance = name.split("._netaudio-")[0]
+            if instance and not instance.startswith("_"):
+                return instance
+    return ""  # Dante, but no device name in this message
 
 
 def parse_ipv4(packet):
@@ -36,10 +99,19 @@ def parse_ipv4(packet):
         sport, dport = struct.unpack("!HH", packet[ihl:ihl + 4])
         info["sport"], info["dport"] = sport, dport
         if proto == 17:
-            name = UDP_HINTS.get(sport) or UDP_HINTS.get(dport)
+            if is_dante_port(sport) or is_dante_port(dport):
+                name = "Dante"
+            else:
+                name = UDP_HINTS.get(sport) or UDP_HINTS.get(dport)
             info["hint"] = name or f"UDP {dport}"
             if dport == 67 and len(packet) >= ihl + 8:
                 info.update(parse_dhcp(packet[ihl + 8:]))
+            if 5353 in (sport, dport) and len(packet) > ihl + 8:
+                dante = dante_name(packet[ihl + 8:])
+                if dante is not None:
+                    info["hint"] = "Dante (mDNS)"
+                    if dante:
+                        info["name"] = dante
         else:
             info["hint"] = f"TCP {sport}"
     return info

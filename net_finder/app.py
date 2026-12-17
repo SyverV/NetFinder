@@ -643,7 +643,8 @@ class App:
                          note=note)
         else:
             self._record(info["src"], f"traffic ({info['hint']})", count=True,
-                         mac=info.get("dhcp_mac", ""), name=info.get("dhcp_name", ""),
+                         mac=info.get("dhcp_mac", ""),
+                         name=info.get("dhcp_name") or info.get("name", ""),
                          on_cable=on_cable)
 
     def _handle_captured(self, kind, info):

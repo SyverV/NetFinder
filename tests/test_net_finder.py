@@ -67,6 +67,42 @@ class PacketTests(unittest.TestCase):
             self.assertFalse(listen.is_interesting_source(ip, own))
 
 
+def _labels(name):
+    return b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
+
+
+def dante_mdns(instance):
+    """An mDNS response: PTR _netaudio-arc._udp.local -> <instance>._netaudio-arc._udp.local,
+    with the usual name compression (the data points back at the service name)."""
+    header = struct.pack("!HHHHHH", 0, 0x8400, 0, 1, 0, 0)
+    service = _labels("_netaudio-arc._udp.local")          # starts at offset 12
+    rdata = bytes([len(instance)]) + instance.encode() + b"\xc0\x0c"  # pointer to offset 12
+    return header + service + struct.pack("!HHIH", 12, 1, 120, len(rdata)) + rdata
+
+
+class DanteTests(unittest.TestCase):
+    def test_dante_ports(self):
+        for port in (4321, 4440, 8700, 8708, 8800, 14400, 34400):
+            self.assertTrue(listen.is_dante_port(port), port)
+        for port in (5353, 319, 8709, 14592):
+            self.assertFalse(listen.is_dante_port(port), port)
+
+    def test_dante_traffic_is_named(self):
+        udp = struct.pack("!HHHH", 4321, 4321, 8, 0)
+        info = listen.parse_ipv4(_ip_packet("169.254.3.4", "239.255.97.10", 17, udp))
+        self.assertEqual(info["hint"], "Dante")
+
+    def test_dante_device_name_from_mdns(self):
+        msg = dante_mdns("Rio3224-D2-1a2b3c")
+        self.assertEqual(listen.dante_name(msg), "Rio3224-D2-1a2b3c")
+        udp = struct.pack("!HHHH", 5353, 5353, 8 + len(msg), 0) + msg
+        info = listen.parse_ipv4(_ip_packet("169.254.3.4", "224.0.0.251", 17, udp))
+        self.assertEqual((info["hint"], info["name"]), ("Dante (mDNS)", "Rio3224-D2-1a2b3c"))
+
+    def test_other_mdns_is_not_dante(self):
+        self.assertIsNone(listen.dante_name(b"\0" * 12 + _labels("_http._tcp.local")))
+
+
 class NetInfoTests(unittest.TestCase):
     def test_on_link(self):
         import ipaddress
