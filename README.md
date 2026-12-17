@@ -130,7 +130,7 @@ GitHub (`REPO` in `net_finder/__init__.py`), replaces the program files in this
 folder and restarts. The program also checks quietly at start-up and shows
 "Update available" when there is one. The desktop shortcut stays valid.
 
-The repository is **private**, so the PC needs a GitHub login to download:
+While the repository is **private**, the PC needs a GitHub login to download:
 
 - on a PC with the GitHub CLI signed in (`gh auth login`), nothing more is
   needed: the program asks `gh` for the login each time and stores nothing;
@@ -145,14 +145,17 @@ To publish a new version: change the code, raise `__version__` in
 
 ## Icon
 
-`icon.png` is the picture; `icon.ico` (used by the shortcuts and the window)
-is made from it. After changing `icon.png`, run:
+`icon.ico` (used by the shortcuts and the window) is built from a square
+picture: the picture's shape in white on a rounded teal tile, 16 to 256 px
+(up to 48 px as bitmaps, 64 px and up as PNG: 43 KB in all). To change it:
 
 ```
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_icon.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_icon.ps1 -Source C:\path\to\picture.png
 ```
 
-A PNG renamed to `.ico` does not work as a Windows icon.
+(Without `-Source` it uses `icon.png` in this folder. The current picture is in
+the repository's history: `git show defe7ea:icon.png`.) A PNG renamed to `.ico`
+does not work as a Windows icon.
 
 ## Tests
 
@@ -166,9 +169,19 @@ python -m unittest discover -s tests -t .
 
 | File | What |
 |---|---|
-| `net_finder/app.py` | the window, both tabs, update button |
-| `net_finder/listen.py` | packet listener (admin) and mDNS/SSDP probes |
-| `net_finder/scanner.py` | range parsing and the threaded ping/ARP scanner |
-| `net_finder/netinfo.py` | adapters and ARP table (via PowerShell) |
-| `net_finder/winapi.py` | ping (ICMP), ARP, admin check, through ctypes |
+| `net_finder/app.py` | the window: both tabs, tables, Find device steps, update button |
+| `net_finder/pktcap.py` | pktmon capture on the chosen adapter: LLDP, ARP, IGMP, IPv4 |
+| `net_finder/listen.py` | fallback packet listener, discovery groups, mDNS/SSDP probes, port names (Dante, SLP, Art-Net, ...) |
+| `net_finder/subnets.py` | Try common subnets: temporary addresses, ARP sweep, restoring automatic addressing |
+| `net_finder/artnet.py` | Art-Net discovery (ArtPoll / ArtPollReply) |
+| `net_finder/scanner.py` | IP scanner tab: range parsing, threaded ping/ARP scan |
+| `net_finder/netinfo.py` | adapters (PowerShell) and ARP table (Windows API) |
+| `net_finder/winapi.py` | ping, ARP, ARP table, admin check, through ctypes |
 | `net_finder/updater.py` | update from GitHub |
+| `net_finder/theme.py` | dark/light look, title bar, column-line colour |
+| `net_finder/window_state.py` | remembers window size, position, maximised |
+| `net_finder/settings.py` | saved choices in `%LOCALAPPDATA%\NetFinder\settings.json` |
+| `net_finder/shortcut.py` | keeps the NetFinder shortcut in the program folder |
+| `NetFinder.pyw` | starts NetFinder from any folder (used when restarting as administrator) |
+| `tools/ensure_python.ps1` | finds Python, or offers to install it (used by the .bat files) |
+| `tools/make_icon.ps1` | builds `icon.ico` from a picture |
